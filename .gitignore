@@ -1,0 +1,17 @@
+# Data lives on Kaggle (private dataset), not in git. Keep only the README that explains the folder.
+data/*
+!data/README.md
+
+# Training outputs and experiment tracking
+checkpoints/
+mlruns/
+*.pt
+
+# Python / OS / editor noise
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+.env
+*.key

@@ -1,0 +1,7 @@
+numpy
+nltk
+matplotlib
+pytest
+torch
+pyyaml
+mlflow
