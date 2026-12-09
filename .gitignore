@@ -15,3 +15,6 @@ __pycache__/
 .DS_Store
 .env
 *.key
+
+# Local copy of the files to upload to Kaggle
+kaggle_upload/
