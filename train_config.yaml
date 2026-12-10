@@ -6,7 +6,7 @@ data:
   dir: data/processed            # holds train.npz, val.npz, embedding_matrix.npy
 
 model:
-  architecture: lstm             # lstm | gru | rnn
+  architecture: gru             # lstm | gru | rnn
   hidden_dim: 256                # encoder/decoder hidden state size (same for all three)
   dropout: 0.3                   # applied before the output layer
   freeze_embeddings: false       # false = GloVe vectors are fine-tuned
