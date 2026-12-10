@@ -14,8 +14,8 @@ training:
   seed: 42
   batch_size: 64
   learning_rate: 0.001           # Adam
-  max_epochs: 15
-  patience: 2                    # stop after this many epochs without val-loss improvement
+  max_epochs: 30
+  patience: 5                    # stop after this many epochs without val-loss improvement
   grad_clip: 1.0                 # max gradient norm
   max_title_len: 15              # greedy decoding cap (matches the decoder width saved in the data)
 
