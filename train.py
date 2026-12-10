@@ -125,7 +125,8 @@ def main():
 
     ckpt_dir = PROJECT_DIR / o["checkpoint_dir"]
     ckpt_dir.mkdir(exist_ok=True)
-    best_val, best_epoch, bad_epochs, log = float("inf"), 0, 0, []
+    best_val, best_epoch, log = float("inf"), 0, []
+    stop_ref, bad_epochs = float("inf"), 0     # loss at the last improvement larger than min_delta
 
     for epoch in range(1, t["max_epochs"] + 1):
         model.train()
@@ -149,15 +150,20 @@ def main():
               f"{time.time() - start:.0f}s")
         log.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc})
 
+        # checkpoint: keep the best model, however small the improvement
         if val_loss < best_val:
-            best_val, best_epoch, bad_epochs = val_loss, epoch, 0
+            best_val, best_epoch = val_loss, epoch
             if not args.overfit:
                 torch.save({"model": model.state_dict(), "config": cfg, "epoch": epoch},
                            ckpt_dir / o["checkpoint_name"])
+
+        # early stopping: only an improvement larger than min_delta resets the patience counter
+        if val_loss < stop_ref - t["min_delta"]:
+            stop_ref, bad_epochs = val_loss, 0
         else:
             bad_epochs += 1
             if bad_epochs >= t["patience"] and not args.overfit:
-                print(f"no improvement for {t['patience']} epochs - stopping early")
+                print(f"val loss improved by less than {t['min_delta']} for {t['patience']} epochs - stopping early")
                 break
 
     if not args.overfit:
