@@ -7,6 +7,7 @@ import torch.nn as nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from config import START_ID
+from model.attention import LuongAttention
 
 
 class Encoder(nn.Module):
@@ -23,21 +24,6 @@ class Encoder(nn.Module):
         out, (h_n, c_n) = self.lstm(packed)       # h_n, c_n are taken at each article's last REAL word
         H, _ = pad_packed_sequence(out, batch_first=True, total_length=src.size(1))  # (B, n, H)
         return H, h_n.squeeze(0), c_n.squeeze(0)                             # h_n, c_n: (B, H)
-
-
-class LuongAttention(nn.Module):
-    """score(s_t, h_i) = s_t^T W_a h_i  ->  masked softmax  ->  context = sum_i alpha_i h_i."""
-
-    def __init__(self, hidden_dim):
-        super().__init__()
-        self.W_a = nn.Linear(hidden_dim, hidden_dim, bias=False)
-
-    def forward(self, s_t, H, src_mask):
-        scores = torch.bmm(self.W_a(H), s_t.unsqueeze(2)).squeeze(2)         # (B, n)
-        scores = scores.masked_fill(~src_mask, float("-inf"))                # ignore padding
-        alpha = torch.softmax(scores, dim=1)                                 # (B, n)
-        context = torch.bmm(alpha.unsqueeze(1), H).squeeze(1)                # (B, H)
-        return context, alpha
 
 
 class Decoder(nn.Module):

@@ -1,4 +1,4 @@
-"""Train the LSTM + attention title generator. All hyperparameters come from train_config.yaml.
+"""Train an LSTM / GRU / RNN + attention title generator. All hyperparameters come from train_config.yaml.
 
     python train.py                       # full training run
     python train.py --overfit 100         # sanity check: must drive the loss near 0 on 100 examples
@@ -18,7 +18,7 @@ import yaml
 from torch.utils.data import DataLoader, TensorDataset
 
 from config import PAD_ID, PROJECT_DIR
-from model.lstm_attention import Seq2Seq
+from model import build_model
 
 
 def load_split(data_dir, name, limit=None):
@@ -74,7 +74,8 @@ def upload_to_mlflow(cfg, params, log, best_epoch, ckpt_dir):
         raise RuntimeError("no tracking URI: set mlflow.tracking_uri in the YAML or MLFLOW_TRACKING_URI")
     mlflow.set_tracking_uri(uri)
     mlflow.set_experiment(ml["experiment_name"])
-    with mlflow.start_run(run_name=ml["run_name"]):
+    run_name = ml["run_name"].format(architecture=cfg["model"]["architecture"])
+    with mlflow.start_run(run_name=run_name):
         mlflow.log_params({**flatten(cfg), **params})
         for row in log:                                   # one point per epoch -> learning curves
             step = row["epoch"]
@@ -90,7 +91,7 @@ def upload_to_mlflow(cfg, params, log, best_epoch, ckpt_dir):
         mlflow.log_artifact(str(ckpt_dir / cfg["output"]["log_name"]))
         if ml["log_checkpoint"]:
             mlflow.log_artifact(str(ckpt_dir / cfg["output"]["checkpoint_name"]))
-    print(f"uploaded to MLflow: experiment '{ml['experiment_name']}', run '{ml['run_name']}'")
+    print(f"uploaded to MLflow: experiment '{ml['experiment_name']}', run '{run_name}'")
 
 
 def main():
@@ -118,7 +119,9 @@ def main():
 
     # ---- model, loss, optimizer ----
     emb = torch.from_numpy(np.load(data_dir / "embedding_matrix.npy")).float()
-    model = Seq2Seq(emb, m["hidden_dim"], m["dropout"], m["freeze_embeddings"]).to(device)
+    model = build_model(m["architecture"], emb, m["hidden_dim"], m["dropout"],
+                        m["freeze_embeddings"]).to(device)
+    print(f"architecture: {m['architecture']}")
     print(f"vocab size: {emb.size(0)}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID)                      # skips <pad> targets
     optimizer = torch.optim.Adam(model.parameters(), lr=t["learning_rate"])

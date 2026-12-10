@@ -1,11 +1,13 @@
-# All hyperparameters and paths for the LSTM + attention title model.
+# All hyperparameters and paths for the recurrent + attention title models.
+# Switch model with model.architecture; every other setting is shared, for a fair comparison.
 # Edit values here; train.py reads this file and nothing is hard-coded in the code.
 
 data:
   dir: data/processed            # holds train.npz, val.npz, embedding_matrix.npy
 
 model:
-  hidden_dim: 256                # encoder/decoder LSTM hidden + cell size
+  architecture: lstm             # lstm | gru | rnn
+  hidden_dim: 256                # encoder/decoder hidden state size (same for all three)
   dropout: 0.3                   # applied before the output layer
   freeze_embeddings: false       # false = GloVe vectors are fine-tuned
 
@@ -28,7 +30,7 @@ output:
 mlflow:                          # uploaded once, at the end of training
   tracking_uri: ""               # empty = read the MLFLOW_TRACKING_URI environment variable
   experiment_name: title-generation
-  run_name: lstm_attention       # change per model: rnn, gru, transformer, ...
+  run_name: "{architecture}_attention"   # {architecture} is filled in from model.architecture
   log_checkpoint: true           # also upload best.pt (~110 MB)
 # Credentials are never stored here: set MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD
 # (or MLFLOW_TRACKING_TOKEN) as environment variables.
