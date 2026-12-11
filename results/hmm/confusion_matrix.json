@@ -1,0 +1,39 @@
+{
+  "rows": [
+    "COPY (in source)",
+    "NOT-COPY (not in source)"
+  ],
+  "cols": [
+    "copied",
+    "generated",
+    "missed"
+  ],
+  "counts": [
+    [
+      37416,
+      0,
+      36481
+    ],
+    [
+      0,
+      0,
+      28939
+    ]
+  ],
+  "row_normalised": [
+    [
+      0.506326373195123,
+      0.0,
+      0.4936736268048771
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "extra_output_tokens": {
+    "copied": 100260,
+    "generated": 0
+  }
+}

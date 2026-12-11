@@ -1,0 +1,367 @@
+{
+  "test_examples": 9834,
+  "model": {
+    "n_gen": 200,
+    "lam": 0.1,
+    "lm_beta": 100.0,
+    "add_k": 1.0,
+    "omega": 3.5,
+    "omega_no_lm": 2.0,
+    "len_range": [
+      7,
+      14
+    ],
+    "max_len": 14
+  },
+  "decode_sec": {
+    "hmm": 79.32754182815552,
+    "hmm_no_lm": 18.821937799453735
+  },
+  "systems": {
+    "hmm": {
+      "n": 9834,
+      "rouge": {
+        "rouge1": {
+          "precision": 0.30157451680432273,
+          "recall": 0.417219549401788,
+          "f1": 0.34756591502708983
+        },
+        "rouge2": {
+          "precision": 0.12189569252358749,
+          "recall": 0.1745568074503349,
+          "f1": 0.14230081550270204
+        },
+        "rougeL": {
+          "precision": 0.26397215077671743,
+          "recall": 0.36631541345902624,
+          "f1": 0.30462502735173813
+        }
+      },
+      "bleu4": 0.07240534755324762,
+      "exact_match": 0.0,
+      "length": {
+        "pred_mean": 14.0,
+        "ref_mean": 10.457189343095383,
+        "ratio": 1.338791862771792
+      },
+      "bow": {
+        "precision": 0.2717684999564211,
+        "recall": 0.3711608121531225,
+        "f1": 0.31150008329214085
+      },
+      "copy_confusion": {
+        "rows": [
+          "COPY (in source)",
+          "NOT-COPY (not in source)"
+        ],
+        "cols": [
+          "copied",
+          "generated",
+          "missed"
+        ],
+        "counts": [
+          [
+            37416,
+            0,
+            36481
+          ],
+          [
+            0,
+            0,
+            28939
+          ]
+        ],
+        "row_normalised": [
+          [
+            0.506326373195123,
+            0.0,
+            0.4936736268048771
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "extra_output_tokens": {
+          "copied": 100260,
+          "generated": 0
+        }
+      }
+    },
+    "hmm_no_lm": {
+      "n": 9834,
+      "rouge": {
+        "rouge1": {
+          "precision": 0.3099129127554648,
+          "recall": 0.4343139810912945,
+          "f1": 0.35908197936587943
+        },
+        "rouge2": {
+          "precision": 0.1215166973785074,
+          "recall": 0.17701847716719055,
+          "f1": 0.14287061195378895
+        },
+        "rougeL": {
+          "precision": 0.27031922984762236,
+          "recall": 0.38015288673935366,
+          "f1": 0.31367428610628434
+        }
+      },
+      "bleu4": 0.07023249765201597,
+      "exact_match": 0.0,
+      "length": {
+        "pred_mean": 14.0,
+        "ref_mean": 10.457189343095383,
+        "ratio": 1.338791862771792
+      },
+      "bow": {
+        "precision": 0.2765115198001117,
+        "recall": 0.38076504284356066,
+        "f1": 0.31800887547820533
+      },
+      "copy_confusion": {
+        "rows": [
+          "COPY (in source)",
+          "NOT-COPY (not in source)"
+        ],
+        "cols": [
+          "copied",
+          "generated",
+          "missed"
+        ],
+        "counts": [
+          [
+            38069,
+            0,
+            35828
+          ],
+          [
+            0,
+            0,
+            28939
+          ]
+        ],
+        "row_normalised": [
+          [
+            0.5151629971446744,
+            0.0,
+            0.48483700285532566
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "extra_output_tokens": {
+          "copied": 99607,
+          "generated": 0
+        }
+      }
+    },
+    "lead10": {
+      "n": 9834,
+      "rouge": {
+        "rouge1": {
+          "precision": 0.3034989161743266,
+          "recall": 0.30846394712072134,
+          "f1": 0.3035379641743299
+        },
+        "rouge2": {
+          "precision": 0.11222783413905593,
+          "recall": 0.11551226480680202,
+          "f1": 0.11276106903694094
+        },
+        "rougeL": {
+          "precision": 0.27114726222413343,
+          "recall": 0.27629978882961787,
+          "f1": 0.2715286538159018
+        }
+      },
+      "bleu4": 0.05879524682731143,
+      "exact_match": 0.0,
+      "length": {
+        "pred_mean": 10.0,
+        "ref_mean": 10.457189343095383,
+        "ratio": 0.9562799019798515
+      },
+      "bow": {
+        "precision": 0.2707341875127061,
+        "recall": 0.2673867346625544,
+        "f1": 0.2669735369677204
+      },
+      "copy_confusion": {
+        "rows": [
+          "COPY (in source)",
+          "NOT-COPY (not in source)"
+        ],
+        "cols": [
+          "copied",
+          "generated",
+          "missed"
+        ],
+        "counts": [
+          [
+            26624,
+            0,
+            47273
+          ],
+          [
+            0,
+            0,
+            28939
+          ]
+        ],
+        "row_normalised": [
+          [
+            0.36028526191861643,
+            0.0,
+            0.6397147380813836
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "extra_output_tokens": {
+          "copied": 71716,
+          "generated": 0
+        }
+      }
+    },
+    "lead14": {
+      "n": 9834,
+      "rouge": {
+        "rouge1": {
+          "precision": 0.3099129127554648,
+          "recall": 0.4343139810912945,
+          "f1": 0.35908197936587943
+        },
+        "rouge2": {
+          "precision": 0.1215166973785074,
+          "recall": 0.17701847716719055,
+          "f1": 0.14287061195378895
+        },
+        "rougeL": {
+          "precision": 0.27031922984762236,
+          "recall": 0.38015288673935366,
+          "f1": 0.31367428610628434
+        }
+      },
+      "bleu4": 0.07023249765201597,
+      "exact_match": 0.0,
+      "length": {
+        "pred_mean": 14.0,
+        "ref_mean": 10.457189343095383,
+        "ratio": 1.338791862771792
+      },
+      "bow": {
+        "precision": 0.2765115198001117,
+        "recall": 0.38076504284356066,
+        "f1": 0.31800887547820533
+      },
+      "copy_confusion": {
+        "rows": [
+          "COPY (in source)",
+          "NOT-COPY (not in source)"
+        ],
+        "cols": [
+          "copied",
+          "generated",
+          "missed"
+        ],
+        "counts": [
+          [
+            38069,
+            0,
+            35828
+          ],
+          [
+            0,
+            0,
+            28939
+          ]
+        ],
+        "row_normalised": [
+          [
+            0.5151629971446744,
+            0.0,
+            0.48483700285532566
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "extra_output_tokens": {
+          "copied": 99607,
+          "generated": 0
+        }
+      }
+    }
+  },
+  "hmm_decisions": {
+    "rows": [
+      "gold COPY",
+      "gold GEN",
+      "gold OOS (unreachable)"
+    ],
+    "cols": [
+      "HMM COPY state",
+      "HMM GEN state",
+      "missed"
+    ],
+    "counts": [
+      [
+        37416,
+        0,
+        36481
+      ],
+      [
+        0,
+        0,
+        14258
+      ],
+      [
+        0,
+        0,
+        14681
+      ]
+    ],
+    "decision_accuracy_on_produced_tokens": 1.0,
+    "note": "decision accuracy = share of reference tokens the HMM produced whose state type (COPY/GEN) agrees with the gold alignment label"
+  },
+  "hmm_repetition": {
+    "pct_outputs_repeating_a_copy_position": 4.6674801708358755,
+    "pct_outputs_repeating_a_word": 44.62070368110636
+  },
+  "hmm_no_lm_repetition": {
+    "pct_outputs_repeating_a_copy_position": 0.0,
+    "pct_outputs_repeating_a_word": 40.51250762660159
+  },
+  "alignment_test": {
+    "headlines": 9834,
+    "headline_tokens": 102836,
+    "copy_tokens": 73897,
+    "gen_tokens": 14258,
+    "oos_tokens": 14681,
+    "pct_copyable": 71.8590765879653,
+    "pct_gen": 13.86479442996616,
+    "pct_oos": 14.276128982068537,
+    "pct_reachable_tokens": 85.72387101793146,
+    "pct_headlines_fully_copyable": 4.301403294691886,
+    "pct_headlines_fully_reachable": 23.37807606263982
+  },
+  "identical_to_lead14": {
+    "hmm": 5022,
+    "hmm_no_lm": 9834,
+    "of": 9834
+  },
+  "gen_tokens_in_output": {
+    "hmm": 0,
+    "hmm_no_lm": 0
+  }
+}
