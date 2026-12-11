@@ -144,6 +144,13 @@ def main():
         "hmm_repetition": repetition_stats(hmm_paths, hmm_preds),
         "hmm_no_lm_repetition": repetition_stats(nolm_paths, nolm_preds),
         "alignment_test": alignment_stats(test, set(model.gen_words)),
+        "identical_to_lead14": {
+            "hmm": sum(x == y for x, y in zip(hmm_preds, lead14_preds)),
+            "hmm_no_lm": sum(x == y for x, y in zip(nolm_preds, lead14_preds)),
+            "of": len(test)},
+        "gen_tokens_in_output": {
+            "hmm": sum(o == "GEN" for pth in hmm_paths for o in origins_of(pth)),
+            "hmm_no_lm": sum(o == "GEN" for pth in nolm_paths for o in origins_of(pth))},
     }
     save_json(metrics, RESULTS_DIR / "metrics.json")
 
