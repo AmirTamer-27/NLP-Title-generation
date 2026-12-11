@@ -5,3 +5,4 @@ pytest
 torch
 pyyaml
 mlflow
+rouge-score
