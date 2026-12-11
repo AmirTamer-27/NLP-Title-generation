@@ -81,6 +81,12 @@ def test_structural_probabilities_normalise(model):
 def test_buckets():
     assert list(jump_bucket([-3, 0, 1, 2, 3, 5, 6, 10, 11, 20, 21])) == [0, -1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
     assert list(first_bucket([1, 2, 3, 4, 5, 6, 41])) == [0, 1, 2, 3, 3, 4, 7]
+    from hmm.hmm_model import _first_bucket1, _jump_bucket1
+    for d in range(-30, 60):
+        if d != 0:
+            assert _jump_bucket1(d) == jump_bucket(d)
+        if d >= 1:
+            assert _first_bucket1(d) == first_bucket(d)
     assert len(JUMP_BUCKETS) == 7 and len(FIRST_BUCKETS) == 8
     m = bucket_log_matrix(np.array([[0, 0, 1, -1]]), np.log([0.5, 0.5]))
     assert np.allclose(np.exp(m[0, :3]), [0.25, 0.25, 0.5]) and np.isneginf(m[0, 3])
@@ -99,17 +105,17 @@ def brute_force(model, src, lo, hi):
     return best
 
 
-@pytest.mark.parametrize("lam", [0.0, 0.7, 2.0])
+@pytest.mark.parametrize("lam,omega", [(0.0, 0.0), (0.7, 0.0), (2.0, 0.0), (0.7, 3.0)])
 @pytest.mark.parametrize("src", ["india beat pakistan", "fuel prices rise", "the court the"])
-def test_viterbi_equals_brute_force(model, lam, src):
-    model.set_params(lam=lam)
+def test_viterbi_equals_brute_force(model, lam, omega, src):
+    model.set_params(lam=lam, omega=omega)
     src = src.split()
     lo, hi = 1, 3
     words, path, score = model.viterbi(src, len_range=(lo, hi))
     bf_score, bf_path = brute_force(model, src, lo, hi)
     assert score == pytest.approx(bf_score, abs=1e-3)
     assert model.path_score(src, path) == pytest.approx(bf_score, abs=1e-3)
-    model.set_params(lam=0.7)
+    model.set_params(lam=0.7, omega=0.0)
 
 
 def test_no_repeated_consecutive_positions_and_length_cap(model):
@@ -123,6 +129,26 @@ def test_no_repeated_consecutive_positions_and_length_cap(model):
                        if la == lb == COPY)
             assert all(0 <= v < len(src) for v in copies)
             assert np.isfinite(score)
+
+
+def test_all_lengths_matches_viterbi_for_any_omega(model):
+    from hmm.hmm_model import pick_length
+    for src, _ in PAIRS[:4]:
+        cands = model.viterbi(src, len_range=(1, 14), all_lengths=True)
+        assert [c[0] for c in cands] == list(range(1, 15))
+        for omega in (0.0, 1.0, 2.5, 10.0):
+            model.set_params(omega=omega)
+            assert pick_length(cands, omega)[0] == model.viterbi(src, len_range=(1, 14))[0]
+    model.set_params(omega=0.0)
+
+
+def test_word_bonus_lengthens_output(model):
+    src = PAIRS[1][0]
+    short = model.viterbi(src, len_range=(1, 14))[0]
+    model.set_params(omega=10.0)
+    long = model.viterbi(src, len_range=(1, 14))[0]
+    model.set_params(omega=0.0)
+    assert len(long) == 14 > len(short)
 
 
 def test_save_load_roundtrip_and_parallel(model, tmp_path):
@@ -165,3 +191,22 @@ def test_copy_confusion_matrix():
     assert cm2["counts"] == [[2, 1, 0], [0, 1, 1]]
     full = evaluate([pred], [ref], [src])
     assert full["n"] == 1 and "copy_confusion" in full and 0 <= full["bleu4"] <= 1
+
+
+@pytest.mark.parametrize("lam", [0.0, 0.7, 2.0])
+def test_sparse_maxplus_equals_dense(model, lam):
+    from hmm.hmm_model import _maxplus, _segments
+    model.set_params(lam=lam)
+    rng = np.random.default_rng(0)
+    G = rng.normal(size=(5, model.K)).astype(np.float32)
+    G[0, 1] = -np.inf
+    dense = (G[:, :, None] + lam * model._Lgg[None]).max(1)
+    sparse = _maxplus(G, model._gen_row, model._col_term[model._g_ids], model._gg_sparse)
+    assert np.allclose(sparse, dense, atol=1e-4)
+    # GEN -> source words of a story
+    u = np.array([model.lm.id(w) for w in "fuel prices rise to india 3rd".split()])
+    Lgs = (lam * model._from_gen[:, u]).astype(np.float32)
+    ii, kk = np.nonzero(model._seen_from_gen[:, u].T)
+    got = _maxplus(G, model._gen_row, model._col_term[u], _segments(kk, ii, Lgs[kk, ii]))
+    assert np.allclose(got, (G[:, :, None] + Lgs[None]).max(1), atol=1e-4)
+    model.set_params(lam=0.7)

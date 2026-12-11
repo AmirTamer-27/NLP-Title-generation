@@ -9,13 +9,16 @@ state: GEN states are (p, w), p = 0 meaning "nothing copied yet".
 
 Score of a headline h_1..h_m with states z_1..z_m:
   sum_j [ log P_struct(z_j | z_{j-1}) + lam * log P_LM(h_j | h_{j-1}) ]
-  + log P_type(END | z_m) + lam * log P_LM(</s> | h_m) + log P_len(m)
+  + log P_type(END | z_m) + lam * log P_LM(</s> | h_m) + log P_len(m) + omega * m
 with
   P_struct(COPY_i | prev) = P_type(COPY | type(prev)) * P_pos(i | last copied position)
   P_struct(GEN_w  | prev) = P_type(GEN  | type(prev)) * P_gen(w)
   P_pos(i | none) = first-position distribution (bucketed), P_pos(i | p) = jump distribution
   over d = i - p (bucketed, d = 0 forbidden); inside a bucket the mass is spread evenly over
   the positions the story actually has, and each row is renormalised.
+omega is a per-word bonus (the usual word-insertion penalty of log-linear decoders): every
+extra word costs log-probability, so without it the decoder always picks the shortest length.
+It is constant within a length, so it only affects which length wins.
 """
 import pickle
 import warnings
@@ -46,6 +49,22 @@ def first_bucket(pos1):
                      [0, 1, 2, 3, 4, 5, 6], default=7)
 
 
+def _jump_bucket1(d):
+    """Scalar version of jump_bucket (used in the counting loop)."""
+    if d < 0:
+        return 0
+    if d <= 2:
+        return d
+    return 3 if d <= 5 else 4 if d <= 10 else 5 if d <= 20 else 6
+
+
+def _first_bucket1(p):
+    """Scalar version of first_bucket."""
+    if p <= 3:
+        return p - 1
+    return 3 if p <= 5 else 4 if p <= 10 else 5 if p <= 20 else 6 if p <= 40 else 7
+
+
 def bucket_log_matrix(bucket_ids, log_pb):
     """Row-normalised log probabilities from per-bucket probabilities.
 
@@ -70,10 +89,36 @@ def _log_normalise(counts, k, axis=-1):
         return np.log(c / c.sum(axis=axis, keepdims=True))
 
 
+def _segments(rows, cols, vals):
+    """Seen (row, col, value) pairs sorted by col, as segments for np.maximum.reduceat."""
+    order = np.argsort(cols, kind="stable")
+    rows, cols, vals = rows[order], cols[order], vals[order]
+    if len(cols) == 0:
+        return rows, vals, cols, cols
+    starts = np.flatnonzero(np.r_[True, cols[1:] != cols[:-1]])
+    return rows, vals, cols[starts], starts
+
+
+def _maxplus(G, row_term, col_term, sparse, GT=None):
+    """Exact out[p, c] = max_k G[p, k] + T[k, c] where T = row_term[k] + col_term[c] for
+    unseen pairs and T = vals for the seen pairs in `sparse` (always >= the unseen value).
+    `sparse` = None means there are no seen pairs to add (e.g. lam = 0: T is separable)."""
+    out = (G + row_term[None, :]).max(1)[:, None] + col_term[None, :]
+    if sparse is not None and len(sparse[0]):
+        rows, vals, seg_cols, starts = sparse
+        GT = np.ascontiguousarray(G.T) if GT is None else GT
+        X = np.take(GT, rows, axis=0)                     # row gather: cache-friendly
+        X += vals[:, None]
+        seen = np.maximum.reduceat(X, starts, axis=0)     # (n_seen_cols, rows of G)
+        out[:, seg_cols] = np.maximum(out[:, seg_cols], seen.T)
+    return out
+
+
 class HMMHeadline:
     def __init__(self, n_gen=200, lam=0.5, add_k=1.0, lm_beta=10.0, lm_min_count=2,
-                 max_len=14, len_quantiles=(0.025, 0.975)):
-        self.n_gen, self.lam, self.add_k = n_gen, lam, add_k
+                 max_len=14, len_quantiles=(0.025, 0.975), omega=0.0):
+        self.n_gen, self.lam, self.add_k, self.omega = n_gen, lam, add_k, omega
+        self.omega_no_lm = None        # word bonus tuned for the lam = 0 ablation (set by train_hmm)
         self.lm_beta, self.lm_min_count = lm_beta, lm_min_count
         self.max_len, self.len_quantiles = max_len, len_quantiles
         self.lm = None
@@ -105,9 +150,9 @@ class HMMHeadline:
                 if lab == COPY:
                     type_c[prev_type, 0] += 1
                     if last is None:
-                        first_c[first_bucket(v + 1)] += 1
+                        first_c[_first_bucket1(v + 1)] += 1
                     elif v != last:
-                        jump_c[jump_bucket(v - last)] += 1
+                        jump_c[_jump_bucket1(v - last)] += 1
                     last, prev_type = v, 1
                 else:
                     type_c[prev_type, 1] += 1
@@ -126,7 +171,9 @@ class HMMHeadline:
         return self.prepare()
 
     # ------------------------------------------------------------------ parameters
-    def set_params(self, lam=None, lm_beta=None, add_k=None):
+    def set_params(self, lam=None, lm_beta=None, add_k=None, omega=None):
+        if omega is not None:
+            self.omega = omega
         if lam is not None:
             self.lam = lam
         if lm_beta is not None:
@@ -166,6 +213,27 @@ class HMMHeadline:
         self._from_gen = lm.log_matrix_from(g).astype(f32)            # GEN -> any word  (K, V)
         self._from_bos = lm.log_matrix_from([bos])[0].astype(f32)     # <s> -> any word  (V,)
         self._into_eos = lm.log_matrix_into([eos])[:, 0].astype(f32)  # any word -> </s>  (V,)
+        # Sparse helpers for exact max-plus products (see _maxplus). For a bigram never seen
+        # in training, log P(w | v) = log(beta * P_uni(w)) - log(c(v) + beta): a row term plus a
+        # column term. Seen bigrams always score higher, so only they need explicit treatment.
+        lam = self.lam
+        self._gen_row = (-lam * lm._log_denom[g]).astype(f32)                   # (K,)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            col = lam * np.log(self.lm_beta * lm._puni)
+        col[lm._puni == 0] = -np.inf                                            # <s> is never predicted
+        self._col_term = col.astype(f32)                                        # (V,) by word id
+        gpos = {int(w): j for j, w in enumerate(g)}
+        seen_gg = []                                                            # (k', k) pairs
+        self._seen_from_gen = np.zeros((self.K, len(lm.word2id)), dtype=bool)
+        for k, v in enumerate(g):
+            for w in lm.big.get(int(v), {}):
+                self._seen_from_gen[k, w] = True
+                if w in gpos:
+                    seen_gg.append((gpos[w], k))
+        seen_gg.sort()
+        cols = np.array([c for c, _ in seen_gg], dtype=np.int64)
+        rows = np.array([r for _, r in seen_gg], dtype=np.int64)
+        self._gg_sparse = _segments(rows, cols, (lam * self._Lgg[rows, cols]).astype(f32))
         self._pos_cache = {}
         self._prepared = True
         return self
@@ -181,9 +249,16 @@ class HMMHeadline:
         return self._pos_cache[n]
 
     # ------------------------------------------------------------------ decoding
-    def viterbi(self, src, len_range=None):
-        """Best headline for `src`. Returns (words, path, score); path items are
-        (COPY, source position) or (GEN, index into gen_words)."""
+    def viterbi(self, src, len_range=None, all_lengths=False):
+        """Best headline for `src` (exact Viterbi). Returns (words, path, score); path items
+        are (COPY, source position) or (GEN, index into gen_words).
+
+        One forward pass up to the longest allowed length scores every length m at once:
+        best(m) = max over states at step m of [score + log P(END) + lam log P_LM(</s>)] + log P_len(m).
+        Only the score tables are stored; backpointers are recomputed along the best path.
+        all_lengths=True returns [(m, score without the omega term, words, path)] for every
+        allowed length instead, so omega can be tuned without decoding again.
+        """
         n, K, lam = len(src), self.K, np.float32(self.lam)
         lo, hi = len_range or self.len_range
         hi = min(hi, self.max_len)
@@ -201,16 +276,23 @@ class HMMHeadline:
         GCjump = (tGC + np.vstack([first[None, :], jump])).astype(f32)              # (n+1, n)
         Lgs = (lam * self._from_gen[:, u]).astype(f32)                              # (K, n)
         CG = (tCG + lam * self._into_gen[u] + gen[None, :]).astype(f32)             # (n, K)
-        GG = (tGG + lam * self._Lgg + gen[None, :]).astype(f32)                     # (K, K)
+        GGadd = (tGG + gen).astype(f32)                                             # (K,)
         endC = (tCE + lam * self._into_eos[u]).astype(f32)                          # (n,)
         endG = (tGE + lam * self._Leg).astype(f32)                                  # (K,)
+        # seen (GEN k -> source i') bigram pairs of this story, grouped by i'
+        if self.lam != 0:
+            ii, kk = np.nonzero(self._seen_from_gen[:, u].T)
+            gs_sparse = _segments(kk, ii, Lgs[kk, ii])
+        else:
+            gs_sparse = None                                  # LM off: nothing to add
+        gg_sparse = self._gg_sparse if self.lam != 0 else None
+        gs_col = self._col_term[u]
 
         C = (tSC + first + lam * self._from_bos[u]).astype(f32)                     # step 1
         G = np.full((n + 1, K), -np.inf, dtype=f32)
         G[0] = tSG + gen + lam * self._Lbg
-        ar_n, rows = np.arange(n), np.arange(n + 1)[:, None]
-        bpC, bpG = [], []
-        best = (-np.inf, None, None)                                    # score, length, state
+        Cs, Gs = [C], [G]
+        ends = {}                                                       # m -> (score, state)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)             # -inf arithmetic
             for m in range(1, hi + 1):
@@ -219,49 +301,63 @@ class HMMHeadline:
                     iC, iG = int(eC.argmax()), int(eG.argmax())
                     s, state = (eC[iC], iC) if eC[iC] >= eG.flat[iG] else (eG.flat[iG], n + iG)
                     s = float(s) + self.log_len[m]
-                    if s > best[0]:
-                        best = (s, m, state)
+                    if np.isfinite(s):
+                        ends[m] = (s, state)
                 if m == hi:
                     break
-                # into COPY_i': from COPY_i ...
-                a = C[:, None] + CC
-                ia = a.argmax(0)
-                va = a[ia, ar_n]
-                # ... or from GEN (p, k)
-                A = G[:, :, None] + Lgs[None, :, :]                     # (n+1, K, n)
-                ik = A.argmax(1)                                        # (n+1, n)
-                b = np.take_along_axis(A, ik[:, None, :], 1)[:, 0, :] + GCjump
-                ip = b.argmax(0)
-                vb = b[ip, ar_n]
+                # into COPY_i': from COPY_i, or from GEN (p, k) with the jump measured from p
+                va = (C[:, None] + CC).max(0)
+                GT = np.ascontiguousarray(G.T)
+                A = _maxplus(G, self._gen_row, gs_col, gs_sparse, GT)              # (n+1, n)
+                vb = (A + GCjump).max(0)
                 newC = np.maximum(va, vb)
-                pC = np.where(va >= vb, ia, n + ip * K + ik[ip, ar_n])
-                # into GEN (p, k'): from GEN (p, k) ...
-                D = G[:, :, None] + GG[None, :, :]                      # (n+1, K, K)
-                idd = D.argmax(1)
-                newG = np.take_along_axis(D, idd[:, None, :], 1)[:, 0, :]
-                pG = n + rows * K + idd
-                # ... or from COPY_{p-1}
-                c = C[:, None] + CG                                     # (n, K)
-                better = c > newG[1:]
-                newG[1:] = np.where(better, c, newG[1:])
-                pG[1:] = np.where(better, ar_n[:, None], pG[1:])
-                bpC.append(pC)
-                bpG.append(pG.ravel())
+                # into GEN (p, k'): from GEN (p, k), or from COPY_{p-1}
+                newG = _maxplus(G, self._gen_row, self._col_term[self._g_ids], gg_sparse, GT)
+                newG += GGadd[None, :]
+                newG[1:] = np.maximum(newG[1:], C[:, None] + CG)
                 C, G = newC, newG
+                Cs.append(C)
+                Gs.append(G)
 
-        score, m, state = best
-        if m is None:
-            return [], [], -np.inf
-        path = []
-        for step in range(m, 0, -1):
-            if state < n:
-                path.append((COPY, state))
-            else:
-                path.append((GEN, (state - n) % K))
-            if step > 1:
-                state = int(bpC[step - 2][state] if state < n else bpG[step - 2][state - n])
-        path.reverse()
-        return self.path_words(src, path), path, score
+        def backtrack(m, state):
+            path = []
+            for step in range(m, 0, -1):
+                if state < n:
+                    path.append((COPY, state))
+                else:
+                    path.append((GEN, (state - n) % K))
+                if step == 1:
+                    break
+                Cp, Gp = Cs[step - 2], Gs[step - 2]
+                if state < n:                                         # predecessor of COPY_i'
+                    i = state
+                    fc = Cp + CC[:, i]
+                    fg = Gp + Lgs[:, i][None, :] + GCjump[:, i][:, None]
+                    jc, jg = int(fc.argmax()), int(fg.argmax())
+                    state = jc if fc[jc] >= fg.flat[jg] else n + jg
+                else:                                                 # predecessor of GEN (p, k')
+                    p, k = divmod(state - n, K)
+                    fg = Gp[p] + lam * self._Lgg[:, k] + GGadd[k]
+                    jg = int(fg.argmax())
+                    state = n + p * K + jg
+                    if p >= 1 and Cp[p - 1] + CG[p - 1, k] > fg[jg]:
+                        state = p - 1
+            path.reverse()
+            return path
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if all_lengths:
+                out = []
+                for m, (s, state) in sorted(ends.items()):
+                    path = backtrack(m, state)
+                    out.append((m, s, self.path_words(src, path), path))
+                return out
+            if not ends:
+                return [], [], -np.inf
+            m = max(ends, key=lambda mm: (ends[mm][0] + self.omega * mm, -mm))
+            path = backtrack(m, ends[m][1])
+        return self.path_words(src, path), path, ends[m][0] + self.omega * m
 
     def decode(self, src):
         return self.viterbi(src)[0]
@@ -287,12 +383,12 @@ class HMMHeadline:
             score += self.lam * self.lm.logprob(prev_word, w)
             prev_word = w
         score += self.log_type[prev_type, 2] + self.lam * self.lm.logprob(prev_word, EOS)
-        return score + self.log_len[len(path)]
+        return score + self.log_len[len(path)] + self.omega * len(path)
 
     # ------------------------------------------------------------------ persistence
     def state(self):
         keys = ("n_gen", "lam", "add_k", "lm_beta", "lm_min_count", "max_len", "len_quantiles",
-                "gen_words", "gen_coverage", "K", "counts", "len_range")
+                "omega", "omega_no_lm", "gen_words", "gen_coverage", "K", "counts", "len_range")
         st = {k: getattr(self, k) for k in keys}
         st["lm"] = self.lm.state()
         return st
@@ -300,9 +396,10 @@ class HMMHeadline:
     @classmethod
     def from_state(cls, st):
         m = cls(st["n_gen"], st["lam"], st["add_k"], st["lm_beta"], st["lm_min_count"],
-                st["max_len"], st["len_quantiles"])
+                st["max_len"], st["len_quantiles"], st.get("omega", 0.0))
         for k in ("gen_words", "gen_coverage", "K", "counts", "len_range"):
             setattr(m, k, st[k])
+        m.omega_no_lm = st.get("omega_no_lm")
         m.lm = BigramLM.from_state(st["lm"])
         return m.prepare()
 
@@ -330,10 +427,24 @@ def _decode_one(src):
     return words, path
 
 
-def decode_many(model, sources, workers=1, chunksize=32):
-    """Decode many stories; returns [(words, path)]. workers > 1 uses multiprocessing."""
+def _decode_all_lengths(src):
+    return _WORKER_MODEL.viterbi(src, all_lengths=True)
+
+
+def decode_many(model, sources, workers=1, chunksize=32, all_lengths=False):
+    """Decode many stories; returns [(words, path)], or with all_lengths=True one
+    [(m, score without omega, words, path)] list per story. workers > 1 uses multiprocessing."""
     if workers <= 1 or len(sources) < 2 * chunksize:
+        if all_lengths:
+            return [model.viterbi(s, all_lengths=True) for s in sources]
         return [model.viterbi(s)[:2] for s in sources]
     from multiprocessing import Pool
+    fn = _decode_all_lengths if all_lengths else _decode_one
     with Pool(workers, initializer=_init_worker, initargs=(model.state(),)) as pool:
-        return pool.map(_decode_one, sources, chunksize=chunksize)
+        return pool.map(fn, sources, chunksize=chunksize)
+
+
+def pick_length(candidates, omega):
+    """From one story's all-lengths output, the (words, path) that viterbi() would return."""
+    m, s, words, path = max(candidates, key=lambda c: (c[1] + omega * c[0], -c[0]))
+    return words, path
