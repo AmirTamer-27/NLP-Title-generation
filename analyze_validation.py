@@ -8,6 +8,9 @@ The weights (best.pt) are downloaded from the MLflow run. Set these in your envi
     MLFLOW_TRACKING_USERNAME   your DagsHub username
     MLFLOW_TRACKING_PASSWORD   your DagsHub token
 The same seed always gives the same samples, so you can compare LSTM / GRU / RNN on the same articles.
+
+Inference rule: when the model generates <unk>, it is replaced by the article word that got the most
+attention at that decoding step. If that changed a title, the original output is printed below it.
 """
 import argparse
 import json
@@ -19,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from config import END_ID, PROJECT_DIR
+from config import END_ID, PROJECT_DIR, UNK_ID
 from model import build_model
 
 DEFAULT_DATA_DIR = PROJECT_DIR / "data" / "processed"
@@ -61,12 +64,21 @@ def load_model(checkpoint_path, device):
     return model.to(device).eval(), cfg, architecture, ckpt.get("epoch")
 
 
-def ids_to_tokens(ids, id2word):
-    """Word IDs -> tokens, cut at the first <end>."""
+def ids_to_tokens(ids, id2word, alpha=None, article_tokens=None):
+    """Word IDs -> tokens, cut at the first <end>.
+
+    If the attention weights (alpha: one row per decoding step, one column per article position) and the
+    original article tokens are given, every generated <unk> is replaced by the article word the decoder
+    attended to most at that step."""
     tokens = []
-    for i in ids:
+    for step, i in enumerate(ids):
         if i == END_ID:
             break
+        if i == UNK_ID and alpha is not None:
+            position = int(alpha[step].argmax())
+            if position < len(article_tokens):
+                tokens.append(article_tokens[position])
+                continue
         tokens.append(id2word[i])
     return tokens
 
@@ -93,7 +105,7 @@ def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, trackin
     src = torch.from_numpy(arrays["src"][rows]).long().to(device)
     src_len = torch.from_numpy(arrays["src_len"][rows]).long().to(device)
     max_len = cfg["training"].get("max_title_len", 15)
-    generated, _ = model.generate(src, src_len, max_len)          # greedy decoding
+    generated, alphas = model.generate(src, src_len, max_len)     # greedy decoding + attention weights
 
     print(f"\nrun {run_id} | architecture: {architecture} | best epoch: {epoch} | "
           f"{n} random validation samples (seed {seed})\n")
@@ -103,8 +115,13 @@ def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, trackin
         note = f"   [model saw the first {cut} of {len(article)} tokens]" if len(article) > cut else ""
         print("=" * 100)
         print(f"[{k + 1}/{n}] validation row {row}")
+        ids = generated[k].tolist()
+        raw = ids_to_tokens(ids, id2word)                                   # as the model wrote it
+        fixed = ids_to_tokens(ids, id2word, alphas[k], article)             # <unk> -> most-attended article word
         print(f"ARTICLE:   {detokenize(article)}{note}")
-        print(f"GENERATED: {detokenize(ids_to_tokens(generated[k].tolist(), id2word))}")
+        print(f"GENERATED: {detokenize(fixed)}")
+        if fixed != raw:
+            print(f"           (before the <unk> fix: {detokenize(raw)})")
         print(f"GOLD:      {detokenize(tokens['title_tokens'][row])}")
     print("=" * 100)
 
