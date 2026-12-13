@@ -31,7 +31,7 @@ output:
 mlflow:                          # uploaded once, at the end of training
   tracking_uri: ""               # empty = read the MLFLOW_TRACKING_URI environment variable
   experiment_name: title-generation
-  run_name: "{architecture}_attention"   # {architecture} is filled in from model.architecture
+  run_name: "{architecture}_attention_weightDecay"   # {architecture} is filled in from model.architecture
   log_checkpoint: true           # also upload best.pt (~110 MB)
 # Credentials are never stored here: set MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD
 # (or MLFLOW_TRACKING_TOKEN) as environment variables.
