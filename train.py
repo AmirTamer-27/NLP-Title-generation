@@ -124,7 +124,8 @@ def main():
     print(f"architecture: {m['architecture']}")
     print(f"vocab size: {emb.size(0)}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID)                      # skips <pad> targets
-    optimizer = torch.optim.Adam(model.parameters(), lr=t["learning_rate"])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=t["learning_rate"],
+                                  weight_decay=t["weight_decay"])         # 0 = identical to plain Adam
 
     ckpt_dir = PROJECT_DIR / o["checkpoint_dir"]
     ckpt_dir.mkdir(exist_ok=True)

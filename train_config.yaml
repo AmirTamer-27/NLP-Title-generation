@@ -15,7 +15,8 @@ training:
   device: auto                   # auto | cpu | mps | cuda
   seed: 42
   batch_size: 64
-  learning_rate: 0.001           # Adam
+  learning_rate: 0.001           # AdamW
+  weight_decay: 0.05             # AdamW weight decay (regularization); 0 = off, same as plain Adam
   max_epochs: 30
   patience: 5                    # stop after this many epochs without a big enough val-loss improvement
   min_delta: 0.005               # "big enough" = val loss drops by more than this
