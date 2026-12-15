@@ -16,7 +16,7 @@ training:
   seed: 42
   batch_size: 64
   learning_rate: 0.001           # AdamW
-  weight_decay: 0.05             # AdamW weight decay (regularization); 0 = off, same as plain Adam
+  weight_decay: 0.2              # AdamW weight decay (regularization); 0 = off, same as plain Adam
   max_epochs: 30
   patience: 5                    # stop after this many epochs without a big enough val-loss improvement
   min_delta: 0.005               # "big enough" = val loss drops by more than this
@@ -31,7 +31,7 @@ output:
 mlflow:                          # uploaded once, at the end of training
   tracking_uri: ""               # empty = read the MLFLOW_TRACKING_URI environment variable
   experiment_name: title-generation
-  run_name: "{architecture}_attention_weightDecay"   # {architecture} is filled in from model.architecture
+  run_name: "{architecture}_attention_wd0.2"   # {architecture} is filled in from model.architecture
   log_checkpoint: true           # also upload best.pt (~110 MB)
 # Credentials are never stored here: set MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD
 # (or MLFLOW_TRACKING_TOKEN) as environment variables.
