@@ -1,7 +1,12 @@
-"""Show random validation samples: the article, the generated title and the gold title.
+"""Analyze a trained model on the validation set: random samples and overall metrics.
 
     python analyze_validation.py <mlflow_run_id>
     python analyze_validation.py <mlflow_run_id> --n 30 --seed 42
+    python analyze_validation.py <mlflow_run_id> --no-metrics        # samples only (much faster)
+
+1. Prints N random samples: the article, the generated title and the gold title.
+2. Generates titles for the WHOLE validation set and prints ROUGE-1/2/L, BLEU-4, exact match, word
+   overlap and length (the shared evaluation/metrics.py, the same code that scores the HMM).
 
 The weights (best.pt) are downloaded from the MLflow run. Set these in your environment first:
     MLFLOW_TRACKING_URI        e.g. https://dagshub.com/<user>/<repo>.mlflow
@@ -24,6 +29,7 @@ import torch
 
 from config import END_ID, PROJECT_DIR, UNK_ID
 from model import build_model
+from train import pick_device
 
 DEFAULT_DATA_DIR = PROJECT_DIR / "data" / "processed"
 
@@ -90,40 +96,83 @@ def detokenize(tokens):
     return re.sub(r"([($])\s+", r"\1", text)
 
 
+def generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device, batch_size=256):
+    """Greedy-decode the given validation rows. Returns two token lists per row: the title with every <unk>
+    replaced by the most-attended article word, and the title exactly as the model wrote it."""
+    fixed, raw = [], []
+    for start in range(0, len(rows), batch_size):
+        chunk = rows[start:start + batch_size]
+        src = torch.from_numpy(src_all[chunk]).long().to(device)
+        src_len = torch.from_numpy(src_len_all[chunk]).long().to(device)
+        ids, alphas = model.generate(src, src_len, max_len)         # greedy decoding + attention weights
+        ids, alphas = ids.cpu(), alphas.cpu()
+        for k, row in enumerate(chunk):
+            row_ids = ids[k].tolist()
+            raw.append(ids_to_tokens(row_ids, id2word))
+            fixed.append(ids_to_tokens(row_ids, id2word, alphas[k], tokens["src_tokens"][row]))
+    return fixed, raw
+
+
+def print_metrics(scores, raw_rouge):
+    r, length = scores["rouge"], scores["length"]
+    print(f"\nMETRICS on the full validation set ({scores['n']:,} titles, greedy decoding, <unk> replaced)")
+    for key, label in (("rouge1", "ROUGE-1"), ("rouge2", "ROUGE-2"), ("rougeL", "ROUGE-L")):
+        print(f"  {label} F1        {r[key]['f1']:.4f}   "
+              f"(precision {r[key]['precision']:.4f}, recall {r[key]['recall']:.4f})")
+    print(f"  BLEU-4            {scores['bleu4']:.4f}")
+    print(f"  exact match       {scores['exact_match']:.4f}")
+    print(f"  word overlap F1   {scores['bow']['f1']:.4f}   (bag of words, clipped counts)")
+    print(f"  title length      generated {length['pred_mean']:.1f} vs gold {length['ref_mean']:.1f} words "
+          f"(ratio {length['ratio']:.2f})")
+    without = "   ".join(f"{label} {raw_rouge[key]['f1']:.4f}"
+                        for key, label in (("rouge1", "R1"), ("rouge2", "R2"), ("rougeL", "RL")))
+    print(f"  ROUGE F1 without the <unk> fix:  {without}")
+
+
 def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, tracking_uri=None,
-                       artifact_name="best.pt", device="cpu"):
+                       artifact_name="best.pt", device="auto", metrics=True):
+    device = pick_device(device)
     checkpoint = download_checkpoint(run_id, artifact_name, tracking_uri)
     model, cfg, architecture, epoch = load_model(checkpoint, device)
 
     data_dir = Path(data_dir)
     arrays = np.load(data_dir / "val.npz")
-    tokens = json.load(open(data_dir / "val_tokens.json"))        # original (untruncated) words
+    src_all, src_len_all = arrays["src"], arrays["src_len"]           # load once (npz reads on every access)
+    tokens = json.load(open(data_dir / "val_tokens.json"))            # original (untruncated) words
     id2word = json.load(open(data_dir / "vocab.json"))["id2word"]
 
-    n = min(n, len(arrays["src"]))
-    rows = random.Random(seed).sample(range(len(arrays["src"])), n)
-    src = torch.from_numpy(arrays["src"][rows]).long().to(device)
-    src_len = torch.from_numpy(arrays["src_len"][rows]).long().to(device)
+    total = len(src_all)
+    n = min(n, total)
+    sample = random.Random(seed).sample(range(total), n)
+    rows = list(range(total)) if metrics else sample                  # metrics need every validation title
     max_len = cfg["training"].get("max_title_len", 15)
-    generated, alphas = model.generate(src, src_len, max_len)     # greedy decoding + attention weights
+    print(f"device: {device} | generating {len(rows):,} titles ...")
+    fixed, raw = generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device)
+    position = {row: i for i, row in enumerate(rows)}                 # validation row -> index in fixed / raw
 
     print(f"\nrun {run_id} | architecture: {architecture} | best epoch: {epoch} | "
           f"{n} random validation samples (seed {seed})\n")
-    for k, row in enumerate(rows):
+    cut = src_all.shape[1]
+    for k, row in enumerate(sample):
         article = tokens["src_tokens"][row]
-        cut = src.size(1)
         note = f"   [model saw the first {cut} of {len(article)} tokens]" if len(article) > cut else ""
+        i = position[row]
         print("=" * 100)
         print(f"[{k + 1}/{n}] validation row {row}")
-        ids = generated[k].tolist()
-        raw = ids_to_tokens(ids, id2word)                                   # as the model wrote it
-        fixed = ids_to_tokens(ids, id2word, alphas[k], article)             # <unk> -> most-attended article word
         print(f"ARTICLE:   {detokenize(article)}{note}")
-        print(f"GENERATED: {detokenize(fixed)}")
-        if fixed != raw:
-            print(f"           (before the <unk> fix: {detokenize(raw)})")
+        print(f"GENERATED: {detokenize(fixed[i])}")
+        if fixed[i] != raw[i]:
+            print(f"           (before the <unk> fix: {detokenize(raw[i])})")
         print(f"GOLD:      {detokenize(tokens['title_tokens'][row])}")
     print("=" * 100)
+
+    if not metrics:
+        return None
+    from evaluation.metrics import evaluate, rouge                   # shared with the HMM evaluation
+    refs, sources = tokens["title_tokens"], tokens["src_tokens"]
+    scores = evaluate(fixed, refs, sources)
+    print_metrics(scores, rouge(raw, refs))
+    return scores
 
 
 def main():
@@ -134,9 +183,12 @@ def main():
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR), help="folder with val.npz, val_tokens.json, vocab.json")
     parser.add_argument("--tracking-uri", default=None, help="overrides MLFLOW_TRACKING_URI")
     parser.add_argument("--artifact", default="best.pt", help="checkpoint file name inside the run (default best.pt)")
-    parser.add_argument("--device", default="cpu", help="cpu | mps | cuda (default cpu; 30 samples need no GPU)")
+    parser.add_argument("--device", default="auto", help="auto | cpu | mps | cuda (default auto: GPU if there is one)")
+    parser.add_argument("--no-metrics", action="store_true",
+                        help="only print the samples; skip generating the whole validation set")
     a = parser.parse_args()
-    analyze_validation(a.run_id, a.n, a.seed, a.data_dir, a.tracking_uri, a.artifact, a.device)
+    analyze_validation(a.run_id, a.n, a.seed, a.data_dir, a.tracking_uri, a.artifact, a.device,
+                       metrics=not a.no_metrics)
 
 
 if __name__ == "__main__":
