@@ -23,6 +23,10 @@ training:
   grad_clip: 1.0                 # max gradient norm
   max_title_len: 15              # greedy decoding cap (matches the decoder width saved in the data)
 
+inference:                       # used by analyze_validation.py only; changing it needs no retraining
+  beam_size: 4              # 1 = greedy decoding, 3 to 5 = beam search
+  length_penalty: 0.7            # beam search score = log-probability / length^this (0 = favours short titles)
+
 output:
   checkpoint_dir: checkpoints
   checkpoint_name: best.pt

@@ -14,6 +14,9 @@ The weights (best.pt) are downloaded from the MLflow run. Set these in your envi
     MLFLOW_TRACKING_PASSWORD   your DagsHub token
 The same seed always gives the same samples, so you can compare LSTM / GRU / RNN on the same articles.
 
+Decoding is greedy or beam search: set inference.beam_size in train_config.yaml (1 = greedy) or pass
+--beam-size.
+
 Inference rule: when the model generates <unk>, it is replaced by the article word that got the most
 attention at that decoding step. If that changed a title, the original output is printed below it.
 """
@@ -26,8 +29,9 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
 
-from config import END_ID, PROJECT_DIR, UNK_ID
+from config import END_ID, PROJECT_DIR, START_ID, UNK_ID
 from model import build_model
 from train import pick_device
 
@@ -96,15 +100,66 @@ def detokenize(tokens):
     return re.sub(r"([($])\s+", r"\1", text)
 
 
-def generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device, batch_size=256):
-    """Greedy-decode the given validation rows. Returns two token lists per row: the title with every <unk>
+@torch.no_grad()
+def beam_search(model, src, src_len, max_len, beam_size, length_penalty=0.7):
+    """Keep the beam_size most probable partial titles at every step instead of only the best word.
+
+    Works for the LSTM, GRU and RNN models. Returns the same shapes as model.generate(): word IDs
+    (B, max_len) and attention weights (B, max_len, n) of the winning title of each article."""
+    B, k, device = src.size(0), beam_size, src.device
+    encoded = model.encoder(src, src_len)                      # (H, h) or (H, h, c)
+    # every article gets k rows in a row: rows b*k ... b*k+k-1 are the beams of article b
+    H, *state = [t.repeat_interleave(k, dim=0) for t in encoded]
+    src_mask = (src != 0).repeat_interleave(k, dim=0)
+
+    word = torch.full((B * k,), START_ID, dtype=torch.long, device=device)
+    scores = torch.full((B, k), float("-inf"), device=device)
+    scores[:, 0] = 0.0                                         # all beams start equal, so use only one
+    finished = torch.zeros(B, k, dtype=torch.bool, device=device)
+    lengths = torch.zeros(B, k, device=device)
+    ids = torch.empty(B * k, 0, dtype=torch.long, device=device)
+    alphas = torch.empty(B * k, 0, src.size(1), device=device)
+    first_row = torch.arange(B, device=device).unsqueeze(1) * k
+
+    for _ in range(max_len):
+        logits, *state, alpha = model.decoder.step(word, *state, H, src_mask)
+        logp = torch.log_softmax(logits, dim=1).view(B, k, -1)
+        V = logp.size(2)
+        end_only = torch.full((V,), float("-inf"), device=device)
+        end_only[END_ID] = 0.0                                 # a finished title stays as it is
+        logp = torch.where(finished.unsqueeze(2), end_only, logp)
+
+        scores, flat = (scores.unsqueeze(2) + logp).view(B, -1).topk(k, dim=1)
+        parent, word = flat // V, flat % V                     # which beam was extended, with which word
+        rows = (first_row + parent).view(-1)
+
+        lengths = lengths.gather(1, parent) + (~finished.gather(1, parent)).float()
+        finished = finished.gather(1, parent) | (word == END_ID)
+        word = word.view(-1)
+        state = [s[rows] for s in state]
+        ids = torch.cat([ids[rows], word.unsqueeze(1)], dim=1)
+        alphas = torch.cat([alphas[rows], alpha[rows].unsqueeze(1)], dim=1)
+        if finished.all():
+            break
+
+    best = (scores / lengths.clamp(min=1) ** length_penalty).argmax(dim=1)
+    rows = first_row.view(-1) + best
+    return ids[rows], alphas[rows]
+
+
+def generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device, batch_size=128,
+                    beam_size=1, length_penalty=0.7):
+    """Decode the given validation rows (greedy if beam_size is 1, otherwise beam search). Returns two token lists per row: the title with every <unk>
     replaced by the most-attended article word, and the title exactly as the model wrote it."""
     fixed, raw = [], []
     for start in range(0, len(rows), batch_size):
         chunk = rows[start:start + batch_size]
         src = torch.from_numpy(src_all[chunk]).long().to(device)
         src_len = torch.from_numpy(src_len_all[chunk]).long().to(device)
-        ids, alphas = model.generate(src, src_len, max_len)         # greedy decoding + attention weights
+        if beam_size > 1:
+            ids, alphas = beam_search(model, src, src_len, max_len, beam_size, length_penalty)
+        else:
+            ids, alphas = model.generate(src, src_len, max_len)     # greedy decoding + attention weights
         ids, alphas = ids.cpu(), alphas.cpu()
         for k, row in enumerate(chunk):
             row_ids = ids[k].tolist()
@@ -113,9 +168,9 @@ def generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len,
     return fixed, raw
 
 
-def print_metrics(scores, raw_rouge):
+def print_metrics(scores, raw_rouge, decoding):
     r, length = scores["rouge"], scores["length"]
-    print(f"\nMETRICS on the full validation set ({scores['n']:,} titles, greedy decoding, <unk> replaced)")
+    print(f"\nMETRICS on the full validation set ({scores['n']:,} titles, {decoding}, <unk> replaced)")
     for key, label in (("rouge1", "ROUGE-1"), ("rouge2", "ROUGE-2"), ("rougeL", "ROUGE-L")):
         print(f"  {label} F1        {r[key]['f1']:.4f}   "
               f"(precision {r[key]['precision']:.4f}, recall {r[key]['recall']:.4f})")
@@ -130,7 +185,14 @@ def print_metrics(scores, raw_rouge):
 
 
 def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, tracking_uri=None,
-                       artifact_name="best.pt", device="auto", metrics=True):
+                       artifact_name="best.pt", device="auto", metrics=True, beam_size=None,
+                       length_penalty=None, config_path=PROJECT_DIR / "train_config.yaml"):
+    # read from the YAML on disk, not from the checkpoint, so older runs can use beam search too
+    inference = yaml.safe_load(open(config_path)).get("inference", {})
+    beam_size = inference.get("beam_size", 1) if beam_size is None else beam_size
+    length_penalty = inference.get("length_penalty", 0.7) if length_penalty is None else length_penalty
+    decoding = (f"beam search (k={beam_size}, length penalty {length_penalty})" if beam_size > 1
+                else "greedy decoding")
     device = pick_device(device)
     checkpoint = download_checkpoint(run_id, artifact_name, tracking_uri)
     model, cfg, architecture, epoch = load_model(checkpoint, device)
@@ -146,8 +208,9 @@ def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, trackin
     sample = random.Random(seed).sample(range(total), n)
     rows = list(range(total)) if metrics else sample                  # metrics need every validation title
     max_len = cfg["training"].get("max_title_len", 15)
-    print(f"device: {device} | generating {len(rows):,} titles ...")
-    fixed, raw = generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device)
+    print(f"device: {device} | {decoding} | generating {len(rows):,} titles ...")
+    fixed, raw = generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len, device,
+                                 beam_size=beam_size, length_penalty=length_penalty)
     position = {row: i for i, row in enumerate(rows)}                 # validation row -> index in fixed / raw
 
     print(f"\nrun {run_id} | architecture: {architecture} | best epoch: {epoch} | "
@@ -171,7 +234,7 @@ def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, trackin
     from evaluation.metrics import evaluate, rouge                   # shared with the HMM evaluation
     refs, sources = tokens["title_tokens"], tokens["src_tokens"]
     scores = evaluate(fixed, refs, sources)
-    print_metrics(scores, rouge(raw, refs))
+    print_metrics(scores, rouge(raw, refs), decoding)
     return scores
 
 
@@ -186,9 +249,13 @@ def main():
     parser.add_argument("--device", default="auto", help="auto | cpu | mps | cuda (default auto: GPU if there is one)")
     parser.add_argument("--no-metrics", action="store_true",
                         help="only print the samples; skip generating the whole validation set")
+    parser.add_argument("--beam-size", type=int, default=None,
+                        help="1 = greedy; overrides inference.beam_size in train_config.yaml")
+    parser.add_argument("--length-penalty", type=float, default=None, help="overrides inference.length_penalty")
     a = parser.parse_args()
     analyze_validation(a.run_id, a.n, a.seed, a.data_dir, a.tracking_uri, a.artifact, a.device,
-                       metrics=not a.no_metrics)
+                       metrics=not a.no_metrics,
+                       beam_size=a.beam_size, length_penalty=a.length_penalty)
 
 
 if __name__ == "__main__":
