@@ -39,3 +39,19 @@
 | ROUGE-1 | 0.4386 | 0.4513 |
 | ROUGE-2 | 0.2100 | 0.2188 |
 | ROUGE-L | 0.4036 | 0.4144 |
+
+### Greedy vs beam search
+
+Same run and validation set; beam size 4, length penalty 0.7, `<unk>` replaced.
+
+| Metric | Greedy | Beam (k = 4) | Change |
+|---|---|---|---|
+| ROUGE-1 F1 (P / R) | 0.4513 (0.4603 / 0.4495) | **0.4755** (0.4875 / 0.4711) | +0.0242 |
+| ROUGE-2 F1 (P / R) | 0.2188 (0.2236 / 0.2181) | **0.2424** (0.2492 / 0.2400) | +0.0236 |
+| ROUGE-L F1 (P / R) | 0.4144 (0.4227 / 0.4127) | **0.4382** (0.4494 / 0.4341) | +0.0238 |
+| BLEU-4 | 0.1584 | **0.1762** | +0.0178 |
+| Exact match | 0.0037 | **0.0050** | +0.0013 |
+| Word overlap F1 | 0.4309 | **0.4548** | +0.0239 |
+| Generated title length (gold 10.5) | 10.4 | 10.2 | -0.2 |
+
+ROUGE F1 with beam search but without the `<unk>` fix: R1 0.4652, R2 0.2336, RL 0.4291.
