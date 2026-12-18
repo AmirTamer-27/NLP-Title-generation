@@ -6,7 +6,7 @@
 
 1. Prints N random samples: the article, the generated title and the gold title.
 2. Generates titles for the WHOLE validation set and prints ROUGE-1/2/L, BLEU-4, exact match, word
-   overlap and length (the shared evaluation/metrics.py, the same code that scores the HMM).
+   overlap, length and BERTScore (the shared evaluation/metrics.py, the same code that scores the HMM).
 
 The weights (best.pt) are downloaded from the MLflow run. Set these in your environment first:
     MLFLOW_TRACKING_URI        e.g. https://dagshub.com/<user>/<repo>.mlflow
@@ -186,11 +186,12 @@ def print_metrics(scores, raw_rouge, decoding):
 
 def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, tracking_uri=None,
                        artifact_name="best.pt", device="auto", metrics=True, beam_size=None,
-                       length_penalty=None, config_path=PROJECT_DIR / "train_config.yaml"):
+                       length_penalty=None, config_path=PROJECT_DIR / "train_config.yaml", bertscore=None):
     # read from the YAML on disk, not from the checkpoint, so older runs can use beam search too
     inference = yaml.safe_load(open(config_path)).get("inference", {})
     beam_size = inference.get("beam_size", 1) if beam_size is None else beam_size
     length_penalty = inference.get("length_penalty", 0.7) if length_penalty is None else length_penalty
+    bertscore = inference.get("bertscore", True) if bertscore is None else bertscore
     decoding = (f"beam search (k={beam_size}, length penalty {length_penalty})" if beam_size > 1
                 else "greedy decoding")
     device = pick_device(device)
@@ -235,6 +236,15 @@ def analyze_validation(run_id, n=30, seed=42, data_dir=DEFAULT_DATA_DIR, trackin
     refs, sources = tokens["title_tokens"], tokens["src_tokens"]
     scores = evaluate(fixed, refs, sources)
     print_metrics(scores, rouge(raw, refs), decoding)
+    if bertscore:                                                    # last, so a failure keeps the rest
+        try:
+            from evaluation.metrics import bertscore as bert_score_metric
+            del model                                                # free GPU memory for RoBERTa
+            b = scores["bertscore"] = bert_score_metric(fixed, refs, device=device)
+            print(f"  BERTScore F1      {b['f1']:.4f}   (precision {b['precision']:.4f}, "
+                  f"recall {b['recall']:.4f}, roberta-large, baseline-rescaled)")
+        except Exception as e:
+            print(f"  BERTScore skipped: {type(e).__name__}: {e}")
     return scores
 
 
@@ -252,10 +262,12 @@ def main():
     parser.add_argument("--beam-size", type=int, default=None,
                         help="1 = greedy; overrides inference.beam_size in train_config.yaml")
     parser.add_argument("--length-penalty", type=float, default=None, help="overrides inference.length_penalty")
+    parser.add_argument("--no-bertscore", action="store_true", help="skip BERTScore (needs a model download)")
     a = parser.parse_args()
     analyze_validation(a.run_id, a.n, a.seed, a.data_dir, a.tracking_uri, a.artifact, a.device,
                        metrics=not a.no_metrics,
-                       beam_size=a.beam_size, length_penalty=a.length_penalty)
+                       beam_size=a.beam_size, length_penalty=a.length_penalty,
+                       bertscore=False if a.no_bertscore else None)
 
 
 if __name__ == "__main__":

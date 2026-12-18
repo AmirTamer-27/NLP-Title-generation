@@ -6,3 +6,4 @@ torch
 pyyaml
 mlflow
 rouge-score
+bert-score

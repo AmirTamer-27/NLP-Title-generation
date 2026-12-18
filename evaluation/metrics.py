@@ -50,6 +50,18 @@ def bleu4(preds, refs):
                        smoothing_function=SmoothingFunction().method1)
 
 
+# ---------------------------------------------------------------------- meaning-based
+def bertscore(preds, refs, device=None, batch_size=64):
+    """BERTScore P / R / F1: matches words by contextual (RoBERTa) vectors instead of exact spelling.
+    Rescaled with the package's English baseline, so about 0 = no better than unrelated sentences.
+    Downloads the model on first use. Not part of evaluate(), so call it separately."""
+    from bert_score import BERTScorer
+    scorer = BERTScorer(lang="en", rescale_with_baseline=True, device=device)    # roberta-large
+    P, R, F = scorer.score([" ".join(p) for p in preds], [" ".join(r) for r in refs],
+                           batch_size=batch_size)
+    return {"precision": P.mean().item(), "recall": R.mean().item(), "f1": F.mean().item()}
+
+
 # ---------------------------------------------------------------------- simple metrics
 def exact_match(preds, refs):
     return sum(list(p) == list(r) for p, r in zip(preds, refs)) / max(len(preds), 1)
