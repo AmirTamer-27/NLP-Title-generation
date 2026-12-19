@@ -55,3 +55,13 @@ Same run and validation set; beam size 4, length penalty 0.7, `<unk>` replaced.
 | Generated title length (gold 10.5) | 10.4 | 10.2 | -0.2 |
 
 ROUGE F1 with beam search but without the `<unk>` fix: R1 0.4652, R2 0.2336, RL 0.4291.
+
+### BERTScore (meaning-based)
+
+Same run and validation set; beam size 4, length penalty 0.7, `<unk>` replaced. Model `roberta-large`, rescaled with the package's English baseline (about 0 = unrelated, 1 = identical), so it is not comparable with unrescaled scores.
+
+| Metric | Precision | Recall | F1 |
+|---|---|---|---|
+| BERTScore | 0.4158 | 0.3784 | **0.3972** |
+
+Greedy decoding and the baselines have not been scored with BERTScore.

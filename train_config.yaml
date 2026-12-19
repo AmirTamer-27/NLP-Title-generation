@@ -8,7 +8,7 @@ data:
 model:
   architecture: lstm             # lstm | gru | rnn
   hidden_dim: 256                # encoder/decoder hidden state size (same for all three)
-  dropout: 0.5             # applied before the output layer
+  dropout: 0.3                   # applied before the output layer
   freeze_embeddings: false        # false = GloVe vectors are fine-tuned
 
 training:
@@ -18,8 +18,10 @@ training:
   learning_rate: 0.001           # AdamW
   weight_decay: 0.05             # AdamW weight decay (regularization); 0 = off, same as plain Adam
   max_epochs: 30
-  patience: 5                    # stop after this many epochs without a big enough val-loss improvement
+  patience: 6                    # stop after this many epochs without a big enough val-loss improvement
   min_delta: 0.005               # "big enough" = val loss drops by more than this
+  lr_decay_factor: 0.5           # on a plateau: reload the best epoch and multiply the rate by this (1.0 = off)
+  lr_decay_patience: 2           # ... after this many epochs without a big enough improvement
   grad_clip: 1.0                 # max gradient norm
   max_title_len: 15              # greedy decoding cap (matches the decoder width saved in the data)
 
@@ -36,7 +38,7 @@ output:
 mlflow:                          # uploaded once, at the end of training
   tracking_uri: ""               # empty = read the MLFLOW_TRACKING_URI environment variable
   experiment_name: title-generation
-  run_name: "{architecture}_attention_wd0.05_dropout0.5"   # {architecture} is filled in from model.architecture
+  run_name: "{architecture}_attention_wd0.05_lrDecay"   # {architecture} is filled in from model.architecture
   log_checkpoint: true           # also upload best.pt (~110 MB)
 # Credentials are never stored here: set MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD
 # (or MLFLOW_TRACKING_TOKEN) as environment variables.

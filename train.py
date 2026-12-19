@@ -4,6 +4,7 @@
     python train.py --overfit 100         # sanity check: must drive the loss near 0 on 100 examples
 """
 import argparse
+import copy
 import json
 import math
 import os
@@ -84,6 +85,7 @@ def upload_to_mlflow(cfg, params, log, best_epoch, ckpt_dir):
             mlflow.log_metric("val_loss", row["val_loss"], step=step)
             mlflow.log_metric("val_ppl", math.exp(row["val_loss"]), step=step)
             mlflow.log_metric("val_token_acc", row["val_acc"], step=step)
+            mlflow.log_metric("learning_rate", row["lr"], step=step)
         best = log[best_epoch - 1]
         mlflow.log_metrics({"best_epoch": best_epoch, "best_val_loss": best["val_loss"],
                             "best_val_ppl": math.exp(best["val_loss"]),
@@ -131,9 +133,15 @@ def main():
     ckpt_dir.mkdir(exist_ok=True)
     best_val, best_epoch, log = float("inf"), 0, []
     stop_ref, bad_epochs = float("inf"), 0     # loss at the last improvement larger than min_delta
+    # reduce on plateau: go back to the best epoch and continue with a smaller learning rate
+    decay_factor = t.get("lr_decay_factor", 1.0)                 # 1.0 = off
+    decay_patience = t.get("lr_decay_patience", 2)
+    decay = decay_factor < 1.0 and not args.overfit
+    plateau_epochs, best_state = 0, None       # best_state: weights + optimizer history of the best epoch
 
     for epoch in range(1, t["max_epochs"] + 1):
         model.train()
+        lr = optimizer.param_groups[0]["lr"]                          # the rate used in this epoch
         start, total, batches = time.time(), 0.0, 0
         for src, src_len, dec_in, target in train_loader:
             src, src_len, dec_in, target = (x.to(device) for x in (src, src_len, dec_in, target))
@@ -151,8 +159,8 @@ def main():
         val_loss, val_acc = evaluate(model, val_loader, device)
         print(f"epoch {epoch:2d} | train loss {train_loss:.3f} ppl {math.exp(train_loss):8.1f} | "
               f"val loss {val_loss:.3f} ppl {math.exp(val_loss):8.1f} acc {val_acc:.3f} | "
-              f"{time.time() - start:.0f}s")
-        log.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc})
+              f"lr {lr:g} | {time.time() - start:.0f}s")
+        log.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, "lr": lr})
 
         # checkpoint: keep the best model, however small the improvement
         if val_loss < best_val:
@@ -160,15 +168,28 @@ def main():
             if not args.overfit:
                 torch.save({"model": model.state_dict(), "config": cfg, "epoch": epoch},
                            ckpt_dir / o["checkpoint_name"])
+            if decay:
+                best_state = (copy.deepcopy(model.state_dict()), copy.deepcopy(optimizer.state_dict()))
 
         # early stopping: only an improvement larger than min_delta resets the patience counter
         if val_loss < stop_ref - t["min_delta"]:
-            stop_ref, bad_epochs = val_loss, 0
+            stop_ref, bad_epochs, plateau_epochs = val_loss, 0, 0
         else:
             bad_epochs += 1
+            plateau_epochs += 1
             if bad_epochs >= t["patience"] and not args.overfit:
                 print(f"val loss improved by less than {t['min_delta']} for {t['patience']} epochs - stopping early")
                 break
+            if decay and plateau_epochs >= decay_patience and epoch < t["max_epochs"]:
+                new_lr = lr * decay_factor                   # from the CURRENT rate, not the restored one
+                weights, optimizer_state = best_state
+                model.load_state_dict(weights)
+                optimizer.load_state_dict(copy.deepcopy(optimizer_state))    # copy: step() edits it in place
+                for group in optimizer.param_groups:                         # the restored state has the old rate
+                    group["lr"] = new_lr
+                plateau_epochs = 0
+                print(f">>> LR REDUCED at epoch {epoch}: {lr:g} -> {new_lr:g} | weights and optimizer history "
+                      f"restored from epoch {best_epoch} (val loss {best_val:.3f})")
 
     if not args.overfit:
         json.dump(log, open(ckpt_dir / o["log_name"], "w"), indent=2)
