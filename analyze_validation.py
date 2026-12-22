@@ -168,9 +168,9 @@ def generate_titles(model, src_all, src_len_all, tokens, id2word, rows, max_len,
     return fixed, raw
 
 
-def print_metrics(scores, raw_rouge, decoding):
+def print_metrics(scores, raw_rouge, decoding, split="validation"):
     r, length = scores["rouge"], scores["length"]
-    print(f"\nMETRICS on the full validation set ({scores['n']:,} titles, {decoding}, <unk> replaced)")
+    print(f"\nMETRICS on the full {split} set ({scores['n']:,} titles, {decoding}, <unk> replaced)")
     for key, label in (("rouge1", "ROUGE-1"), ("rouge2", "ROUGE-2"), ("rougeL", "ROUGE-L")):
         print(f"  {label} F1        {r[key]['f1']:.4f}   "
               f"(precision {r[key]['precision']:.4f}, recall {r[key]['recall']:.4f})")

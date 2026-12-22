@@ -1,0 +1,101 @@
+{
+  "n": 9834,
+  "rouge": {
+    "rouge1": {
+      "precision": 0.18809469884057284,
+      "recall": 0.18182605495775506,
+      "f1": 0.18298475820537943
+    },
+    "rouge2": {
+      "precision": 0.04808706817553663,
+      "recall": 0.04640098210491717,
+      "f1": 0.046674912340052006
+    },
+    "rougeL": {
+      "precision": 0.17277454653902982,
+      "recall": 0.16713817704916345,
+      "f1": 0.16813360622889564
+    }
+  },
+  "bleu4": 0.02565589678059143,
+  "exact_match": 0.0,
+  "length": {
+    "pred_mean": 10.251474476306692,
+    "ref_mean": 10.457189343095383,
+    "ratio": 0.9803279007351512
+  },
+  "bow": {
+    "precision": 0.18530999202139542,
+    "recall": 0.18120492782521677,
+    "f1": 0.18115493683296408
+  },
+  "copy_confusion": {
+    "rows": [
+      "COPY (in source)",
+      "NOT-COPY (not in source)"
+    ],
+    "cols": [
+      "copied",
+      "generated",
+      "missed"
+    ],
+    "counts": [
+      [
+        14638,
+        0,
+        59254
+      ],
+      [
+        0,
+        3821,
+        25123
+      ]
+    ],
+    "row_normalised": [
+      [
+        0.19809992962702322,
+        0.0,
+        0.8019000703729767
+      ],
+      [
+        0.0,
+        0.1320135433941404,
+        0.8679864566058596
+      ]
+    ],
+    "extra_output_tokens": {
+      "copied": 26011,
+      "generated": 56343
+    }
+  },
+  "run_id": "b75721ab30d74060ad4766694a203fe4",
+  "split": "test",
+  "model": {
+    "architecture": "rnn",
+    "hidden_dim": 256,
+    "dropout": 0.3,
+    "freeze_embeddings": false,
+    "max_title_len": 15,
+    "vocab_size": 46915
+  },
+  "beam_size": 4,
+  "length_penalty": 0.7,
+  "decode_seconds": 123.14352488517761,
+  "rouge_without_unk_fix": {
+    "rouge1": {
+      "precision": 0.18346636895293855,
+      "recall": 0.17729315367378626,
+      "f1": 0.17845992511011224
+    },
+    "rouge2": {
+      "precision": 0.047652180881283875,
+      "recall": 0.04595792387509873,
+      "f1": 0.04624164670797549
+    },
+    "rougeL": {
+      "precision": 0.16955130998754472,
+      "recall": 0.1639408089189096,
+      "f1": 0.16496376156867307
+    }
+  }
+}
