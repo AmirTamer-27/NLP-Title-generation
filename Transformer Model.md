@@ -170,7 +170,7 @@ python evaluate_test.py <mlflow_run_id>
 python evaluate_test.py --checkpoint checkpoints/best.pt --name final     # without MLflow (used for the results above)
 ```
 
-On Kaggle, use `notebooks/kaggle_train.ipynb`: set `ARCHITECTURE` and `BRANCH` in the first code cell (`BRANCH = "transformer"` until this branch is merged into `main`). The reported run took about 1.4 minutes per epoch on an Apple M5 Pro, validation included.
+On Kaggle, use `notebooks/kaggle_train.ipynb`: set `ARCHITECTURE` and `BRANCH` in the first code cell. The reported run took about 1.4 minutes per epoch on an Apple M5 Pro, validation included.
 
 ## Reference
 
