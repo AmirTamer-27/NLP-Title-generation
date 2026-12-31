@@ -1,5 +1,5 @@
 numpy
-nltk
+nltk<=3.10.0   # later versions split opening quotes differently and change the vocabulary
 matplotlib
 pytest
 torch

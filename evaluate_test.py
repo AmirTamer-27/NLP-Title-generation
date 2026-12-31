@@ -1,8 +1,9 @@
-"""Run a trained LSTM / GRU / RNN model on the TEST set and save its titles and metrics.
+"""Run a trained LSTM / GRU / RNN / Transformer model on the TEST set and save its titles and metrics.
 
     python evaluate_test.py <mlflow_run_id>
     python evaluate_test.py <mlflow_run_id> --limit 200 --no-bertscore     # quick check
     python evaluate_test.py <mlflow_run_id> --beam-size 1                  # greedy
+    python evaluate_test.py --checkpoint checkpoints/best.pt               # a local training run, no MLflow
 
 The architecture and model settings are read from the MLflow run's parameters, and the weights
 (best.pt) are downloaded from the same run (once, then cached in checkpoints/mlflow_runs/).
@@ -10,7 +11,8 @@ The architecture and model settings are read from the MLflow run's parameters, a
 Decoding settings (beam size, length penalty, BERTScore) come from the `inference` section of
 train_config.yaml, NOT from the run, so that every model is decoded the same way.
 
-Writes results/neural/<architecture>_<run>_<decoding>/metrics.json and predictions.tsv.
+Writes results/neural/<architecture>_<run>_<decoding>/: metrics.json, predictions.tsv and
+confusion_matrix.png. metrics.json also holds the teacher-forced loss and token accuracy on the test set.
 
 The DagsHub repository of this project is the default tracking server; override it with
 MLFLOW_TRACKING_URI or --tracking-uri.
@@ -24,12 +26,14 @@ from pathlib import Path
 import numpy as np
 import torch
 import yaml
+from torch.utils.data import DataLoader
 
 from analyze_validation import (DEFAULT_DATA_DIR, detokenize, download_checkpoint, generate_titles,
-                                print_metrics)
+                                load_model, print_metrics)
 from config import PROJECT_DIR
-from model import build_model
-from train import pick_device
+from model import build_model, transformer_settings
+from train import evaluate as teacher_forced_scores
+from train import load_split, pick_device
 
 DEFAULT_TRACKING_URI = "https://dagshub.com/AmirTamer-27/NLP_Title_Prediction.mlflow"
 
@@ -50,7 +54,17 @@ def read_run_params(run_id, tracking_uri):
         "freeze_embeddings": params["model.freeze_embeddings"] == "True",
         "max_title_len": int(params.get("training.max_title_len", 15)),
         "vocab_size": int(params["vocab_size"]),
+        **transformer_settings({k.removeprefix("model."): v for k, v in params.items()}),
     }
+
+
+def read_checkpoint_params(cfg, architecture, vocab_size):
+    """The same settings, from the config stored inside a local checkpoint."""
+    m = cfg["model"]
+    return {"architecture": architecture, "hidden_dim": m["hidden_dim"], "dropout": m["dropout"],
+            "freeze_embeddings": m["freeze_embeddings"],
+            "max_title_len": cfg["training"].get("max_title_len", 15), "vocab_size": vocab_size,
+            **transformer_settings(m)}
 
 
 def load_model_from_params(checkpoint_path, params, device):
@@ -58,14 +72,16 @@ def load_model_from_params(checkpoint_path, params, device):
     state = torch.load(checkpoint_path, map_location="cpu")["model"]
     vocab_size, embed_dim = state["encoder.embedding.weight"].shape
     model = build_model(params["architecture"], torch.zeros(vocab_size, embed_dim), params["hidden_dim"],
-                        params["dropout"], params["freeze_embeddings"])
+                        params["dropout"], params["freeze_embeddings"], **transformer_settings(params))
     model.load_state_dict(state)          # fails loudly if the parameters do not match the weights
     return model.to(device).eval()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("run_id", help="MLflow run id of the model to evaluate")
+    parser.add_argument("run_id", nargs="?", help="MLflow run id of the model to evaluate")
+    parser.add_argument("--checkpoint", help="evaluate this local best.pt instead of an MLflow run")
+    parser.add_argument("--name", default="local", help="run name in the results folder, with --checkpoint")
     parser.add_argument("--beam-size", type=int, default=None, help="1 = greedy")
     parser.add_argument("--length-penalty", type=float, default=None)
     parser.add_argument("--no-bertscore", action="store_true", help="skip BERTScore")
@@ -75,6 +91,8 @@ def main():
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     parser.add_argument("--tracking-uri", default=os.environ.get("MLFLOW_TRACKING_URI") or DEFAULT_TRACKING_URI)
     a = parser.parse_args()
+    if bool(a.run_id) == bool(a.checkpoint):
+        parser.error("give either an MLflow run id or --checkpoint")
 
     inference = yaml.safe_load(open(PROJECT_DIR / "train_config.yaml")).get("inference", {})
     beam_size = inference.get("beam_size", 1) if a.beam_size is None else a.beam_size
@@ -84,7 +102,7 @@ def main():
                 else "greedy decoding")
 
     # fail before the long part, not after it
-    from evaluation.metrics import bertscore, evaluate, rouge
+    from evaluation.metrics import bertscore, evaluate, plot_confusion, rouge
     try:
         import nltk, rouge_score  # noqa: F401
         if use_bertscore:
@@ -98,16 +116,21 @@ def main():
     tokens = json.load(open(data_dir / "test_tokens.json"))
     id2word = json.load(open(data_dir / "vocab.json"))["id2word"]
 
-    params = read_run_params(a.run_id, a.tracking_uri)
+    device = pick_device(a.device)
+    if a.checkpoint:
+        model, cfg, architecture, _ = load_model(a.checkpoint, device)
+        params = read_checkpoint_params(cfg, architecture, model.encoder.embedding.num_embeddings)
+    else:
+        params = read_run_params(a.run_id, a.tracking_uri)
     if params["vocab_size"] != len(id2word):
         raise SystemExit(f"The run used a vocabulary of {params['vocab_size']:,} words but {data_dir} has "
                          f"{len(id2word):,}: this is not the data the model was trained on.")
-    device = pick_device(a.device)
-    checkpoint = download_checkpoint(a.run_id, "best.pt", a.tracking_uri)
-    model = load_model_from_params(checkpoint, params, device)
+    if not a.checkpoint:
+        checkpoint = download_checkpoint(a.run_id, "best.pt", a.tracking_uri)
+        model = load_model_from_params(checkpoint, params, device)
 
     rows = list(range(min(a.limit, len(src_all)) if a.limit else len(src_all)))
-    print(f"run {a.run_id} | architecture: {params['architecture']} | device: {device} | {decoding}")
+    print(f"run {a.run_id or a.checkpoint} | architecture: {params['architecture']} | device: {device} | {decoding}")
     print(f"generating {len(rows):,} test titles ...")
     start, fixed, raw = time.time(), [], []
     step = a.batch_size * 4                       # report progress every 4 batches
@@ -124,11 +147,14 @@ def main():
     refs = [tokens["title_tokens"][i] for i in rows]
     sources = [tokens["src_tokens"][i] for i in rows]
     scores = evaluate(fixed, refs, sources)
-    scores.update(run_id=a.run_id, split="test", model=params, beam_size=beam_size,
+    loader = DataLoader(load_split(data_dir, "test", a.limit or None), batch_size=a.batch_size)
+    scores["test_loss"], scores["token_accuracy"] = teacher_forced_scores(model, loader, device)
+    scores.update(run_id=a.run_id or a.name, split="test", model=params, beam_size=beam_size,
                   length_penalty=length_penalty, decode_seconds=seconds,
                   rouge_without_unk_fix=rouge(raw, refs))
 
-    name = f"{params['architecture']}_{a.run_id[:8]}_" + (f"beam{beam_size}" if beam_size > 1 else "greedy")
+    run_name = a.run_id[:8] if a.run_id else a.name
+    name = f"{params['architecture']}_{run_name}_" + (f"beam{beam_size}" if beam_size > 1 else "greedy")
     out = PROJECT_DIR / "results" / "neural" / (name + (f"_first{len(rows)}" if a.limit else ""))
     out.mkdir(parents=True, exist_ok=True)
 
@@ -140,8 +166,13 @@ def main():
         for i, pred, ref in zip(rows, fixed, refs):
             f.write(f"{i}\t{detokenize(pred)}\t{detokenize(ref)}\n")
     save()                                        # saved before BERTScore, which may fail
+    cm = scores["copy_confusion"]
+    plot_confusion(cm["counts"], cm["rows"], cm["cols"], out / "confusion_matrix.png",
+                   f"{params['architecture']}, test set: reference tokens vs output")
 
     print_metrics(scores, scores["rouge_without_unk_fix"], decoding, split="test")
+    print(f"  token accuracy    {scores['token_accuracy']:.4f}   (next word given the real title so far; "
+          f"loss {scores['test_loss']:.3f})")
     if use_bertscore:
         try:
             del model                             # free memory for RoBERTa
