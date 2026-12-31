@@ -1,14 +1,15 @@
-# All hyperparameters and paths for the recurrent + attention title models.
-# Switch model with model.architecture; every other setting is shared, for a fair comparison.
+# All hyperparameters and paths for the recurrent + attention and Transformer title models.
+# Switch model with model.architecture; the settings are shared, for a fair comparison. The few that
+# only make sense for the Transformer are in the `transformer` section.
 # Edit values here; train.py reads this file and nothing is hard-coded in the code.
 
 data:
   dir: data/processed            # holds train.npz, val.npz, embedding_matrix.npy
 
 model:
-  architecture: lstm             # lstm | gru | rnn
-  hidden_dim: 256                # encoder/decoder hidden state size (same for all three)
-  dropout: 0.3                   # applied before the output layer
+  architecture: lstm             # lstm | gru | rnn | transformer
+  hidden_dim: 256                # encoder/decoder hidden state size (same for all four)
+  dropout: 0.3                   # before the output layer (transformer: also after every sub-layer)
   freeze_embeddings: false        # false = GloVe vectors are fine-tuned
 
 training:
@@ -25,7 +26,16 @@ training:
   grad_clip: 1.0                 # max gradient norm
   max_title_len: 15              # greedy decoding cap (matches the decoder width saved in the data)
 
-inference:                       # used by analyze_validation.py only; changing it needs no retraining
+transformer:                     # applied on top of the sections above ONLY when architecture is transformer
+  model:
+    num_layers: 3                # encoder layers = decoder layers
+    num_heads: 4                 # attention heads; must divide hidden_dim
+    ff_dim: 1024                 # width of the feed-forward sub-layer (4 x hidden_dim, as in the paper)
+  training:
+    learning_rate: 0.0005        # not tuned; any tuning should use the validation set
+    warmup_steps: 2000           # climb linearly to the full rate over this many batches (~1.6 epochs)
+
+inference:                       # used by analyze_validation.py and evaluate_test.py; changing it needs no retraining
   beam_size: 4              # 1 = greedy decoding, 3 to 5 = beam search
   length_penalty: 0.7            # beam search score = log-probability / length^this (0 = favours short titles)
   bertscore: true                # also report BERTScore (downloads roberta-large, about 1.4 GB, once)

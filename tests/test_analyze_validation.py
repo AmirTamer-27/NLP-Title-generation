@@ -51,10 +51,20 @@ def _checkpoint(tmp_path, arch, with_arch_key=True):
     return path
 
 
-@pytest.mark.parametrize("arch", ["lstm", "gru", "rnn"])
+@pytest.mark.parametrize("arch", ["lstm", "gru", "rnn", "transformer"])
 def test_load_model_picks_architecture_from_checkpoint(tmp_path, arch):
     _, _, found, epoch = load_model(_checkpoint(tmp_path, arch), "cpu")
     assert (found, epoch) == (arch, 3)
+
+
+def test_load_model_uses_the_layer_settings_in_the_checkpoint(tmp_path):
+    model = build_model("transformer", torch.randn(20, 8), 4, 0.3, False, num_layers=1, num_heads=2, ff_dim=6)
+    m = {"architecture": "transformer", "hidden_dim": 4, "dropout": 0.3, "freeze_embeddings": False,
+         "num_layers": 1, "num_heads": 2, "ff_dim": 6}
+    torch.save({"model": model.state_dict(), "config": {"model": m, "training": {}}}, tmp_path / "best.pt")
+    loaded = load_model(tmp_path / "best.pt", "cpu")[0]
+    src, src_len, dec_in = torch.tensor([[5, 6, 7]]), torch.tensor([3]), torch.tensor([[2, 4]])
+    assert torch.equal(loaded(src, src_len, dec_in), model.eval()(src, src_len, dec_in))
 
 
 def test_old_checkpoint_without_architecture_is_an_lstm(tmp_path):

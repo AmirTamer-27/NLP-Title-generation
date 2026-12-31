@@ -12,7 +12,7 @@ The weights (best.pt) are downloaded from the MLflow run. Set these in your envi
     MLFLOW_TRACKING_URI        e.g. https://dagshub.com/<user>/<repo>.mlflow
     MLFLOW_TRACKING_USERNAME   your DagsHub username
     MLFLOW_TRACKING_PASSWORD   your DagsHub token
-The same seed always gives the same samples, so you can compare LSTM / GRU / RNN on the same articles.
+The same seed always gives the same samples, so you can compare the models on the same articles.
 
 Decoding is greedy or beam search: set inference.beam_size in train_config.yaml (1 = greedy) or pass
 --beam-size.
@@ -32,7 +32,7 @@ import torch
 import yaml
 
 from config import END_ID, PROJECT_DIR, START_ID, UNK_ID
-from model import build_model
+from model import build_model, transformer_settings
 from train import pick_device
 
 DEFAULT_DATA_DIR = PROJECT_DIR / "data" / "processed"
@@ -69,7 +69,7 @@ def load_model(checkpoint_path, device):
     architecture = m.get("architecture", "lstm")           # runs trained before the GRU/RNN refactor were LSTMs
     vocab_size, embed_dim = state["encoder.embedding.weight"].shape
     model = build_model(architecture, torch.zeros(vocab_size, embed_dim), m["hidden_dim"],
-                        m["dropout"], m["freeze_embeddings"])
+                        m["dropout"], m["freeze_embeddings"], **transformer_settings(m))
     model.load_state_dict(state)
     return model.to(device).eval(), cfg, architecture, ckpt.get("epoch")
 
@@ -104,10 +104,10 @@ def detokenize(tokens):
 def beam_search(model, src, src_len, max_len, beam_size, length_penalty=0.7):
     """Keep the beam_size most probable partial titles at every step instead of only the best word.
 
-    Works for the LSTM, GRU and RNN models. Returns the same shapes as model.generate(): word IDs
+    Works for all four models. Returns the same shapes as model.generate(): word IDs
     (B, max_len) and attention weights (B, max_len, n) of the winning title of each article."""
     B, k, device = src.size(0), beam_size, src.device
-    encoded = model.encoder(src, src_len)                      # (H, h) or (H, h, c)
+    encoded = model.encoder(src, src_len)                      # (H, h), (H, h, c) or (H, prefix)
     # every article gets k rows in a row: rows b*k ... b*k+k-1 are the beams of article b
     H, *state = [t.repeat_interleave(k, dim=0) for t in encoded]
     src_mask = (src != 0).repeat_interleave(k, dim=0)

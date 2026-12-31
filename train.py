@@ -1,4 +1,5 @@
-"""Train an LSTM / GRU / RNN + attention title generator. All hyperparameters come from train_config.yaml.
+"""Train an LSTM / GRU / RNN + attention or a Transformer title generator.
+All hyperparameters come from train_config.yaml.
 
     python train.py                       # full training run
     python train.py --overfit 100         # sanity check: must drive the loss near 0 on 100 examples
@@ -19,7 +20,7 @@ import yaml
 from torch.utils.data import DataLoader, TensorDataset
 
 from config import PAD_ID, PROJECT_DIR
-from model import build_model
+from model import build_model, transformer_settings
 
 
 def load_split(data_dir, name, limit=None):
@@ -55,6 +56,17 @@ def evaluate(model, loader, device):
         correct += ((logits.argmax(-1) == target) & real).sum().item()
         count += real.sum().item()
     return total_loss / count, correct / count
+
+
+def resolve_config(cfg):
+    """Apply the `transformer` section on top of the shared settings if that is the chosen architecture,
+    and drop it otherwise. The result is what the checkpoint and MLflow record: the values really used."""
+    cfg = copy.deepcopy(cfg)
+    overrides = cfg.pop("transformer", None) or {}
+    if cfg["model"]["architecture"] == "transformer":
+        for section, values in overrides.items():
+            cfg[section].update(values)
+    return cfg
 
 
 def flatten(d, prefix=""):
@@ -103,7 +115,7 @@ def main():
                         help="train on only N examples (sanity check; nothing is saved)")
     args = parser.parse_args()
 
-    cfg = yaml.safe_load(open(args.config))
+    cfg = resolve_config(yaml.safe_load(open(args.config)))
     m, t, o = cfg["model"], cfg["training"], cfg["output"]
     data_dir = PROJECT_DIR / cfg["data"]["dir"]
 
@@ -122,7 +134,7 @@ def main():
     # ---- model, loss, optimizer ----
     emb = torch.from_numpy(np.load(data_dir / "embedding_matrix.npy")).float()
     model = build_model(m["architecture"], emb, m["hidden_dim"], m["dropout"],
-                        m["freeze_embeddings"]).to(device)
+                        m["freeze_embeddings"], **transformer_settings(m)).to(device)
     print(f"architecture: {m['architecture']}")
     print(f"vocab size: {emb.size(0)}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID)                      # skips <pad> targets
@@ -138,10 +150,12 @@ def main():
     decay_patience = t.get("lr_decay_patience", 2)
     decay = decay_factor < 1.0 and not args.overfit
     plateau_epochs, best_state = 0, None       # best_state: weights + optimizer history of the best epoch
+    lr = t["learning_rate"]
+    # 0 = off; also off for --overfit, which has too few batches to ever reach the full rate
+    warmup_steps, step = 0 if args.overfit else t.get("warmup_steps", 0), 0
 
     for epoch in range(1, t["max_epochs"] + 1):
         model.train()
-        lr = optimizer.param_groups[0]["lr"]                          # the rate used in this epoch
         start, total, batches = time.time(), 0.0, 0
         for src, src_len, dec_in, target in train_loader:
             src, src_len, dec_in, target = (x.to(device) for x in (src, src_len, dec_in, target))
@@ -152,6 +166,10 @@ def main():
                 print(f"first-batch loss: {loss.item():.3f}  (random guessing ~ {math.log(emb.size(0)):.3f})")
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
+            step += 1
+            if step <= warmup_steps:                                 # climb linearly from 0 to the full rate
+                for group in optimizer.param_groups:
+                    group["lr"] = lr * step / warmup_steps
             optimizer.step()
             total += loss.item(); batches += 1
 
@@ -190,6 +208,7 @@ def main():
                 plateau_epochs = 0
                 print(f">>> LR REDUCED at epoch {epoch}: {lr:g} -> {new_lr:g} | weights and optimizer history "
                       f"restored from epoch {best_epoch} (val loss {best_val:.3f})")
+                lr = new_lr
 
     if not args.overfit:
         json.dump(log, open(ckpt_dir / o["log_name"], "w"), indent=2)
