@@ -1,0 +1,55 @@
+device: mps | beam search (k=4, length penalty 0.7) | generating 9,834 titles ...
+
+run transformer_a | architecture: transformer | best epoch: 21 | 8 random validation samples (seed 42)
+
+====================================================================================================
+[1/8] validation row 1824
+ARTICLE:   imf chief christine lagarde has urged arab countries to slash public wages and subsidies to curb spending, achieve sustainable growth and create jobs. lagarde added that arab public spending remains very high, especially in oil-rich gulf states where government expenditures exceed 55% of gdp. she warned that higher growth and stringent reforms were needed to create jobs for young arabs.
+GENERATED: imf urges arab nations to slash public wages
+GOLD:      imf chief lagarde urges arab states to slash spending
+====================================================================================================
+[2/8] validation row 409
+ARTICLE:   tiger shroff, while responding to subhash ghai 's tweet comparing him to his father jackie shroff, wrote, " there can only be one hero and that 's dad! " ghai had written, " a great tribute to... jackie shroff is his own bright son tiger shroff as # hero vs hero. " while jackie starred in the 1983 film 'hero ', tiger made his debut in 2014 with
+GENERATED: only one hero, that 's dad: tiger on comparison to father jackie
+GOLD:      there can only be one hero and that 's my dad: tiger
+====================================================================================================
+[3/8] validation row 4506
+ARTICLE:   a woman techie who was working with bank of america in hyderabad allegedly committed suicide by hanging herself at her residence. however, her parents have filed a complaint alleging that she was murdered by their son-in-law who had been harassing her for dowry. the woman had married the software engineer in 2016.
+GENERATED: woman engineer commits suicide by hanging herself at her home
+GOLD:      techie hangs herself, parents allege murder over dowry
+====================================================================================================
+[4/8] validation row 4012
+ARTICLE:   european parliament president antonio tajani has said that brexit could be reversed if there was a change of government after uk 's june snap election. tajani also threatened to veto any brexit deal if it did not guarantee existing rights of eu citizens in britain. notably, uk pm theresa may earlier said " there is no turning back " from brexit.
+GENERATED: brexit could be reversed if there was change of govt: eu prez
+GOLD:      uk may reverse brexit post polls: eu parliament president
+====================================================================================================
+[5/8] validation row 3657
+ARTICLE:   'baahubali ' actor rana daggubati has lent his voice to the character thanos for the telugu version of the upcoming marvel studios film 'avengers: infinity war '. " i 've grown up reading marvel comics and marvel movies... voicing for thanos, a villain so powerful that some of the biggest superheroes have a tough time dealing with, was an exciting experience, " said rana.
+GENERATED: rana daggubati gives voice to joker for avengers film
+GOLD:      rana to voice thanos in new avengers film 's telugu version
+====================================================================================================
+[6/8] validation row 2286
+ARTICLE:   the treatment of the facial injuries of soldiers caused by shrapnel during the first world war i (wwi) laid the foundations of modern plastic surgery. dr harold gillies, considered as the afather of modern plastic surgerya, worked during the war to repair the facial wounds inflicted on the soldiers. today marks the 100th anniversary of the end of wwi.
+GENERATED: drug war i lays foundation of modern plastic surgery
+GOLD:      world war i sparked the invention of plastic surgery
+====================================================================================================
+[7/8] validation row 1679
+ARTICLE:   delhi high court has observed that the broad exclusion of genetic disorders from insurance policies is illegal and unconstitutional. the court noted that the exclusionary clause was " ambiguous and discriminatory ". asserting that the clause can even include common diseases like diabetes, the court said it violates article 14 (right to equality) and article 21 (right to life) of the constitution.
+GENERATED: criminal torture from insurance policies is illegal: delhi hc
+GOLD:      illegal to exclude genetic disorders in health insurance: hc
+====================================================================================================
+[8/8] validation row 8935
+ARTICLE:   marvel studios ' upcoming film 'captain marvel ' has been named the most anticipated film of 2019 by the global film and tv website imdb. marvel 's 'avengers: end game ' was second on the list, followed by sophie turner starrer 'dark phoenix '. imdb released its annual 'most anticipated movies of 2019 ' list, which is determined based on customers ' page views.
+GENERATED: marvel studios ' most planned film of 2019 by imdb
+GOLD:      'captain marvel ' named most anticipated film of 2019 by imdb
+====================================================================================================
+
+METRICS on the full validation set (9,834 titles, beam search (k=4, length penalty 0.7), <unk> replaced)
+  ROUGE-1 F1        0.5203   (precision 0.5250, recall 0.5232)
+  ROUGE-2 F1        0.2810   (precision 0.2840, recall 0.2826)
+  ROUGE-L F1        0.4793   (precision 0.4838, recall 0.4817)
+  BLEU-4            0.2135
+  exact match       0.0071
+  word overlap F1   0.4983   (bag of words, clipped counts)
+  title length      generated 10.4 vs gold 10.5 words (ratio 0.99)
+  ROUGE F1 without the <unk> fix:  R1 0.5141   R2 0.2750   RL 0.4741

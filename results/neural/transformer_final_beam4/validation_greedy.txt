@@ -1,0 +1,20 @@
+device: mps | greedy decoding | generating 9,834 titles ...
+
+run transformer_a | architecture: transformer | best epoch: 21 | 1 random validation samples (seed 42)
+
+====================================================================================================
+[1/1] validation row 1824
+ARTICLE:   imf chief christine lagarde has urged arab countries to slash public wages and subsidies to curb spending, achieve sustainable growth and create jobs. lagarde added that arab public spending remains very high, especially in oil-rich gulf states where government expenditures exceed 55% of gdp. she warned that higher growth and stringent reforms were needed to create jobs for young arabs.
+GENERATED: imf urges arab nations to slash public wages
+GOLD:      imf chief lagarde urges arab states to slash spending
+====================================================================================================
+
+METRICS on the full validation set (9,834 titles, greedy decoding, <unk> replaced)
+  ROUGE-1 F1        0.5058   (precision 0.5094, recall 0.5097)
+  ROUGE-2 F1        0.2649   (precision 0.2671, recall 0.2672)
+  ROUGE-L F1        0.4642   (precision 0.4676, recall 0.4676)
+  BLEU-4            0.1997
+  exact match       0.0064
+  word overlap F1   0.4835   (bag of words, clipped counts)
+  title length      generated 10.5 vs gold 10.5 words (ratio 1.00)
+  ROUGE F1 without the <unk> fix:  R1 0.4991   R2 0.2593   RL 0.4585
